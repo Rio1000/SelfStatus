@@ -49,6 +49,20 @@ function buildNotification(status, group, now = Date.now()) {
   return { title: title.slice(0, 120), body: (body + where).slice(0, 240) };
 }
 
+/** Who a "thinking of you" tap goes to: one person, or everyone else in the circle. */
+function nudgeRecipients(nudge, group) {
+  const members = (group && group.members) || [];
+  if (!nudge || !nudge.from) return [];
+  if (nudge.to && nudge.to !== 'all') return members.includes(nudge.to) && nudge.to !== nudge.from ? [nudge.to] : [];
+  return members.filter((m) => m !== nudge.from);
+}
+
+function buildNudgeNotification(nudge, group) {
+  const name = (nudge.fromName || 'Someone').slice(0, 32);
+  const where = group && group.kind !== 'direct' && group.name ? ` · ${group.name}` : '';
+  return { title: `${name} is thinking of you ♥`, body: `A little tap, just because${where}`.slice(0, 240) };
+}
+
 /** FCM error codes that mean the token is dead and should be deleted. */
 const DEAD_TOKEN_CODES = new Set([
   'messaging/registration-token-not-registered',
@@ -56,4 +70,4 @@ const DEAD_TOKEN_CODES = new Set([
   'messaging/invalid-argument',
 ]);
 
-module.exports = { toMillis, fmtSpan, isFreshPost, wants, buildNotification, DEAD_TOKEN_CODES };
+module.exports = { toMillis, fmtSpan, isFreshPost, wants, buildNotification, nudgeRecipients, buildNudgeNotification, DEAD_TOKEN_CODES };

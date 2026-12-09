@@ -55,7 +55,7 @@ service cloud.firestore {
         && request.resource.data.createdBy == uid()
         && request.resource.data.createdAt == request.time;
 
-      allow update: if signedIn() && onlyChanged(['members', 'memberNames']) && onlyMyNameChanged() && (
+      allow update: if signedIn() && ((onlyChanged(['members', 'memberNames']) && onlyMyNameChanged() && (
         // join: members becomes old members + me
         (!(uid() in resource.data.members)
           && request.resource.data.members.toSet() == resource.data.members.toSet().union([uid()].toSet())
@@ -69,7 +69,10 @@ service cloud.firestore {
         // rename myself
         ((uid() in resource.data.members)
           && request.resource.data.members == resource.data.members)
-      );
+      ))
+      ||
+      // "together since" date, set by any member
+      ((uid() in resource.data.members) && onlyChanged(['since']) && request.resource.data.since is int));
 
       allow delete: if false;
 
@@ -85,6 +88,62 @@ service cloud.firestore {
               || (request.resource.data.image is string && request.resource.data.image.size() < 400000))
           && request.resource.data.headline.size() <= 60
           && request.resource.data.note.size() <= 280;
+      }
+
+      // "Thinking of you" taps. Immutable once sent.
+      match /nudges/{nudgeId} {
+        allow read: if signedIn() && isMember(groupId);
+        allow create: if signedIn() && isMember(groupId)
+          && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'at'])
+          && request.resource.data.from == uid()
+          && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 32
+          && request.resource.data.to is string && request.resource.data.to != uid()
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+
+      // Shared countdowns. Any member can add or remove one.
+      match /countdowns/{countdownId} {
+        allow read, delete: if signedIn() && isMember(groupId);
+        allow create: if signedIn() && isMember(groupId)
+          && request.resource.data.keys().hasOnly(['title', 'date', 'yearly', 'createdBy', 'createdAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 60
+          && request.resource.data.date is int
+          && request.resource.data.yearly is bool
+          && request.resource.data.createdBy == uid()
+          && request.resource.data.createdAt == request.time;
+        allow update: if false;
+      }
+
+      // Daily check-ins for the streak: days/{YYYY-MM-DD} = { uid: true, ... }.
+      // Each person can only tick themselves.
+      match /days/{day} {
+        allow read: if signedIn() && isMember(groupId);
+        allow create: if signedIn() && isMember(groupId)
+          && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.keys().hasOnly([uid()])
+          && request.resource.data[uid()] == true;
+        allow update: if signedIn() && isMember(groupId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([uid()])
+          && request.resource.data[uid()] == true;
+      }
+
+      // Daily question answers. Other people's answers only become readable
+      // once you've answered yourself.
+      match /questions/{day}/answers/{answerUid} {
+        allow get: if signedIn() && answerUid == uid();
+        allow read: if signedIn() && isMember(groupId)
+          && exists(/databases/$(database)/documents/groups/$(groupId)/questions/$(day)/answers/$(uid()));
+        allow create, update: if signedIn() && answerUid == uid() && isMember(groupId)
+          && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'at'])
+          && request.resource.data.uid == uid()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 32
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+          && request.resource.data.at == request.time;
+        allow delete: if signedIn() && answerUid == uid();
       }
     }
   }

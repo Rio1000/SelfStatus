@@ -45,12 +45,35 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
   const {
     getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where,
     onSnapshot, serverTimestamp, writeBatch, arrayUnion, arrayRemove, deleteField,
-    connectFirestoreEmulator,
+    connectFirestoreEmulator, addDoc, orderBy, limit, documentId,
   } = F;
 
   const app = initializeApp(config);
   const auth = getAuth(app);
   const db = getFirestore(app);
+
+  /**
+   * onSnapshot that survives the moment right after creating or joining a
+   * circle (or answering): the change is still local, the rules read the
+   * server copy and refuse, and a refused listener stays dead. Retry with
+   * backoff before giving up.
+   */
+  function listenRetrying(ref, onNext, label) {
+    let off = () => {};
+    let stopped = false;
+    let attempt = 0;
+    const listen = () => {
+      off = onSnapshot(ref, (snap) => { attempt = 0; onNext(snap); }, (err) => {
+        if (!stopped && err?.code === 'permission-denied' && attempt < 6) {
+          setTimeout(() => { if (!stopped) listen(); }, 400 * 2 ** attempt++);
+        } else {
+          console.error(label, err);
+        }
+      });
+    };
+    listen();
+    return () => { stopped = true; off(); };
+  }
   const emulated = wantsEmulator();
   if (emulated) {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
@@ -244,31 +267,14 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
     },
 
     watchStatuses(groupId, cb) {
-      // Right after creating or joining a circle, the group change is still only
-      // local; the rules (which read the server copy) refuse until it commits, and
-      // a refused listener stays dead. So retry a few times before giving up.
-      let off = () => {};
-      let stopped = false;
-      let attempt = 0;
-      const listen = () => {
-        off = onSnapshot(collection(db, 'groups', groupId, 'statuses'), (snap) => {
-          attempt = 0;
-          const out = {};
-          snap.forEach((d) => {
-            const s = d.data();
-            out[d.id] = { ...s, setAt: toMillis(s.setAt) || Date.now(), until: toMillis(s.until) };
-          });
-          cb(out);
-        }, (err) => {
-          if (!stopped && err?.code === 'permission-denied' && attempt < 6) {
-            setTimeout(() => { if (!stopped) listen(); }, 400 * 2 ** attempt++);
-          } else {
-            console.error('status listener', err);
-          }
+      return listenRetrying(collection(db, 'groups', groupId, 'statuses'), (snap) => {
+        const out = {};
+        snap.forEach((d) => {
+          const s = d.data();
+          out[d.id] = { ...s, setAt: toMillis(s.setAt) || Date.now(), until: toMillis(s.until) };
         });
-      };
-      listen();
-      return () => { stopped = true; off(); };
+        cb(out);
+      }, 'status listener');
     },
 
     async createGroup({ name, kind }) {
@@ -322,6 +328,80 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
         });
       }
       await batch.commit();
+    },
+
+    // ---- cozy features ----
+
+    async sendNudge(groupId, to = 'all') {
+      await addDoc(collection(db, 'groups', groupId, 'nudges'), { from: me.uid, fromName: me.name, to, at: serverTimestamp() });
+    },
+
+    watchNudges(groupId, cb) {
+      const q = query(collection(db, 'groups', groupId, 'nudges'), orderBy('at', 'desc'), limit(20));
+      return listenRetrying(q, (snap) => {
+        cb(snap.docs.map((d) => ({ id: d.id, ...d.data(), at: toMillis(d.data().at) || Date.now() })));
+      }, 'nudges listener');
+    },
+
+    watchCountdowns(groupId, cb) {
+      return listenRetrying(collection(db, 'groups', groupId, 'countdowns'), (snap) => {
+        cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      }, 'countdowns listener');
+    },
+
+    async addCountdown(groupId, { title, date, yearly }) {
+      await addDoc(collection(db, 'groups', groupId, 'countdowns'), { title, date, yearly, createdBy: me.uid, createdAt: serverTimestamp() });
+    },
+
+    async removeCountdown(groupId, id) {
+      await deleteDoc(doc(db, 'groups', groupId, 'countdowns', id));
+    },
+
+    async setSince(groupId, ms) {
+      await updateDoc(doc(db, 'groups', groupId), { since: ms });
+    },
+
+    async markDay(groupId, day) {
+      await setDoc(doc(db, 'groups', groupId, 'days', day), { [me.uid]: true }, { merge: true });
+    },
+
+    watchDays(groupId, cb) {
+      // Enough history for any realistic streak. (Firestore can't scan document
+      // IDs in descending order, so filter from a cutoff instead.)
+      const cutoff = new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10);
+      const q = query(collection(db, 'groups', groupId, 'days'), where(documentId(), '>=', cutoff));
+      return listenRetrying(q, (snap) => {
+        const out = {};
+        snap.forEach((d) => { out[d.id] = d.data(); });
+        cb(out);
+      }, 'days listener');
+    },
+
+    async answerQuestion(groupId, day, text) {
+      await setDoc(doc(db, 'groups', groupId, 'questions', day, 'answers', me.uid), { uid: me.uid, name: me.name, text, at: serverTimestamp() });
+    },
+
+    /**
+     * Calls back with { mine, others[] }. Others' answers are only readable once
+     * you've answered (enforced by the rules), so listen to your own answer first.
+     */
+    watchAnswers(groupId, day, cb) {
+      let offAll = null;
+      let mine = null;
+      let others = [];
+      const offMine = onSnapshot(doc(db, 'groups', groupId, 'questions', day, 'answers', me.uid), (snap) => {
+        if (!snap.exists()) { offAll?.(); offAll = null; mine = null; others = []; cb({ mine, others }); return; }
+        mine = snap.data();
+        cb({ mine, others });
+        if (offAll) return;
+        // The rules let you read others' answers once yours is on the server;
+        // right after answering it may still be local only, so retry.
+        offAll = listenRetrying(collection(db, 'groups', groupId, 'questions', day, 'answers'), (all) => {
+          others = all.docs.map((d) => d.data()).filter((x) => x.uid !== me.uid);
+          cb({ mine, others });
+        }, 'answers listener');
+      }, (err) => console.error('my answer listener', err));
+      return () => { offMine(); offAll?.(); };
     },
 
     async clearStatus(groupIds) {

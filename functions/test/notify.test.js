@@ -37,3 +37,19 @@ test('span formatting', () => {
   assert.equal(fmtSpan(90 * 60e3), '1h 30m');
   assert.equal(fmtSpan(72 * 3600e3), '3 days');
 });
+
+test('nudge recipients: one person, or everyone else', () => {
+  const { nudgeRecipients } = require('../notify');
+  const g = { members: ['a', 'b', 'c'] };
+  assert.deepEqual(nudgeRecipients({ from: 'a', to: 'all' }, g), ['b', 'c']);
+  assert.deepEqual(nudgeRecipients({ from: 'a', to: 'c' }, g), ['c']);
+  assert.deepEqual(nudgeRecipients({ from: 'a', to: 'z' }, g), []);
+  assert.deepEqual(nudgeRecipients({ from: 'a', to: 'a' }, g), []);
+});
+
+test('nudge notification text', () => {
+  const { buildNudgeNotification } = require('../notify');
+  assert.equal(buildNudgeNotification({ fromName: 'Ana' }, { kind: 'direct', name: 'x' }).body, 'A little tap, just because');
+  assert.match(buildNudgeNotification({ fromName: 'Ana' }, { kind: 'group', name: 'Home' }).body, /· Home$/);
+  assert.equal(buildNudgeNotification({ fromName: 'Ana' }, {}).title, 'Ana is thinking of you ♥');
+});

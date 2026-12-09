@@ -172,6 +172,68 @@ export function createLocalStore() {
       save(d);
     },
 
+    // ---- cozy features ----
+
+    async sendNudge(groupId, to = 'all') {
+      const d = data();
+      ((d.nudges ||= {})[groupId] ||= []).unshift({ id: rid(8), from: me.uid, fromName: me.name, to, at: Date.now() });
+      d.nudges[groupId] = d.nudges[groupId].slice(0, 20);
+      save(d);
+    },
+
+    watchNudges(groupId, cb) {
+      return subscribe(() => cb([...(data().nudges?.[groupId] || [])]));
+    },
+
+    watchCountdowns(groupId, cb) {
+      return subscribe(() => cb(Object.values(data().countdowns?.[groupId] || {})));
+    },
+
+    async addCountdown(groupId, { title, date, yearly }) {
+      const d = data();
+      const id = rid(8);
+      ((d.countdowns ||= {})[groupId] ||= {})[id] = { id, title, date, yearly, createdBy: me.uid, createdAt: Date.now() };
+      save(d);
+    },
+
+    async removeCountdown(groupId, id) {
+      const d = data();
+      if (d.countdowns?.[groupId]) delete d.countdowns[groupId][id];
+      save(d);
+    },
+
+    async setSince(groupId, ms) {
+      const d = data();
+      if (d.groups[groupId]) d.groups[groupId].since = ms;
+      save(d);
+    },
+
+    async markDay(groupId, day) {
+      const d = data();
+      const days = ((d.days ||= {})[groupId] ||= {});
+      if (days[day]?.[me.uid]) return;
+      (days[day] ||= {})[me.uid] = true;
+      save(d);
+    },
+
+    watchDays(groupId, cb) {
+      return subscribe(() => cb({ ...(data().days?.[groupId] || {}) }));
+    },
+
+    async answerQuestion(groupId, day, text) {
+      const d = data();
+      (((d.answers ||= {})[groupId] ||= {})[day] ||= {})[me.uid] = { uid: me.uid, name: me.name, text, at: Date.now() };
+      save(d);
+    },
+
+    watchAnswers(groupId, day, cb) {
+      return subscribe(() => {
+        const all = data().answers?.[groupId]?.[day] || {};
+        const mine = all[me.uid] || null;
+        cb({ mine, others: mine ? Object.values(all).filter((a) => a.uid !== me.uid) : [] });
+      });
+    },
+
     async clearStatus(groupIds) {
       const d = data();
       for (const gid of groupIds) if (d.statuses[gid]) delete d.statuses[gid][me.uid];

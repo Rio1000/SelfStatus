@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Self/Status</title>
   <meta name="description" content="Tell the people close to you how you are — mind, body, focus, or offline.">
-  <meta name="theme-color" content="#efebe2">
+  <meta name="theme-color" content="#fdf5ec">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -13,8 +13,17 @@
   <meta name="apple-mobile-web-app-title" content="Status">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&family=Nunito:wght@500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/cozy.css">
+  <script>
+    // Apply the saved look before first paint (Cozy by default).
+    (function () {
+      var t = 'cozy';
+      try { t = localStorage.getItem('selfstatus:theme') || 'cozy'; } catch (e) {}
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
 </head>
 <body>
   <header class="masthead">
@@ -201,6 +210,13 @@
         </div>
         <p class="form-error" id="profile-error" role="alert"></p>
       </div>
+      <div class="account" id="look-section">
+        <p class="eyebrow">Look</p>
+        <div class="theme-picker" id="theme-picker">
+          <label><input type="radio" name="theme" value="cozy"><span class="tp cozy"><i></i>Cozy</span></label>
+          <label><input type="radio" name="theme" value="paper"><span class="tp paper"><i></i>Paper</span></label>
+        </div>
+      </div>
       <div class="account" id="notify-section">
         <p class="eyebrow">Notifications</p>
         <p class="account-line" id="notify-state"></p>
@@ -215,6 +231,68 @@
         <p class="hint" id="notify-hint"></p>
       </div>
       <p class="muted small" id="profile-explain"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Daily question -->
+  <dialog id="question-dialog" class="sheet small-sheet">
+    <form method="dialog" id="question-form">
+      <header class="sheet-head">
+        <p class="eyebrow">Today’s question</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <h2 class="display small" id="question-text"></h2>
+      <label class="field">
+        <span class="legend">Your answer</span>
+        <textarea id="question-answer" maxlength="500" rows="4" required placeholder="Say as much or as little as you like."></textarea>
+      </label>
+      <p class="form-error" id="question-error" role="alert"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit">Share answer</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Countdown -->
+  <dialog id="countdown-dialog" class="sheet small-sheet">
+    <form method="dialog" id="countdown-form">
+      <header class="sheet-head">
+        <p class="eyebrow">New countdown</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <label class="field">
+        <span class="legend">What’s happening</span>
+        <input id="countdown-title" maxlength="60" required placeholder="Our anniversary, Sam’s birthday, the trip…">
+      </label>
+      <label class="field">
+        <span class="legend">When</span>
+        <input type="date" id="countdown-date" required class="custom-until">
+      </label>
+      <label class="field check">
+        <input type="checkbox" id="countdown-yearly"> <span>Every year (birthdays, anniversaries)</span>
+      </label>
+      <p class="form-error" id="countdown-error" role="alert"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit">Add</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Together since -->
+  <dialog id="since-dialog" class="sheet small-sheet">
+    <form method="dialog" id="since-form">
+      <header class="sheet-head">
+        <p class="eyebrow">Days together</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <label class="field">
+        <span class="legend">Together since</span>
+        <input type="date" id="since-date" required class="custom-until">
+      </label>
+      <p class="muted small">Your first date, the day you met, the day you moved in — whatever you two count from.</p>
       <footer class="sheet-foot">
         <button class="btn" type="submit">Save</button>
       </footer>

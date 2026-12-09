@@ -432,3 +432,88 @@ dialog form { padding: 22px 26px 24px; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* ---------- circle features (paper theme) ---------- */
+.circle-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 12px;
+  margin: -8px 0 14px;
+}
+.streak, .together {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--ink);
+  padding: 8px 14px 8px 10px;
+}
+.together { cursor: pointer; }
+.together:hover { background: var(--paper-2); }
+.streak-n { font: 400 34px/1 var(--serif); min-width: 1.2ch; text-align: center; }
+.streak-l { font: 500 11px/1.3 var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.streak-l small { display: block; color: var(--ink-3); letter-spacing: .04em; text-transform: none; font-size: 11px; }
+.streak.lit .streak-n { color: var(--accent); }
+.bar-end { margin-left: auto; display: flex; align-items: center; }
+
+.nudge {
+  appearance: none;
+  border: 1px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  font: 500 11px/1 var(--mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.nudge span { color: var(--accent); }
+.nudge:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.nudge:disabled { opacity: .5; cursor: default; }
+.chip-nudge { align-self: flex-start; margin-top: 10px; }
+.last-nudge { margin: 0 0 22px; font: italic 400 19px/1.3 var(--serif); }
+.last-nudge > span:first-child { color: var(--accent); font-style: normal; }
+
+.extras {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 22px;
+  margin-top: 34px;
+}
+.card { border: 1px solid var(--ink); background: #f7f4ee; padding: 18px 20px 20px; }
+.card .eyebrow { margin-bottom: 10px; }
+.card .q { font: 400 28px/1.15 var(--serif); margin: 0 0 14px; }
+.card .btn { margin-top: 6px; }
+.answers { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
+.answers li { border-top: 1px dashed var(--rule); padding-top: 8px; }
+.answers b { font: 500 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.answers p { margin: 4px 0 0; font: 400 18px/1.35 var(--serif); }
+
+.cd-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.cd-list li { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.cd-list li:last-child { border-bottom: 1px solid var(--rule); }
+.cd-days { font: 400 32px/1 var(--serif); text-align: center; }
+.cd-list li.today .cd-days { color: var(--accent); }
+.cd-text b { display: block; font: 400 19px/1.2 var(--serif); }
+.cd-text small { font: 400 11px/1.4 var(--mono); color: var(--ink-2); }
+.cd-remove { all: unset; cursor: pointer; font: 400 20px/1 var(--sans); color: var(--ink-3); padding: 4px 8px; }
+.cd-remove:hover { color: var(--accent); }
+
+.field.check { display: flex; gap: 10px; align-items: center; font: 400 18px/1.2 var(--serif); }
+.field.check input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+input[type="date"] { width: 100%; border: 0; border-bottom: 1px solid var(--ink); background: transparent; padding: 10px 0; font: 400 20px/1.3 var(--serif); border-radius: 0; }
+
+.theme-picker { display: flex; gap: 10px; }
+.theme-picker label { position: relative; cursor: pointer; }
+.theme-picker input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.theme-picker .tp {
+  display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--ink); padding: 8px 12px 8px 8px;
+  font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase;
+}
+.theme-picker .tp i { width: 26px; height: 26px; display: block; border: 1px solid var(--ink); }
+.theme-picker .tp.cozy i { background: radial-gradient(circle at 30% 30%, #f6d88a 0 30%, transparent 31%), #f4b8a2; border-radius: 50%; }
+.theme-picker .tp.paper i { background: linear-gradient(#1d1b18 0 55%, #efebe2 55%); }
+.theme-picker input:checked + .tp { background: var(--ink); color: var(--paper); }

@@ -8,6 +8,16 @@ A small web app for telling the people close to you how you are: mentally, physi
 - **Need** lets you tick what would help: company, quiet, a call, food, and so on.
 - **Share with.** Pick which circles see a status. Your current status also carries into any circle you create or join.
 
+Inside every circle, group or one-on-one:
+
+- **Thinking of you.** One tap sends a little ♥ to everyone, or to one person from their card in a group. It's pushed like a status (30-second cooldown).
+- **Daily streak.** Days in a row that *everyone* in the circle checked in. Posting a status, sending a thought or answering the daily question counts.
+- **Today's question.** One shared question a day per circle. Other people's answers stay hidden until you've answered yourself, and the rules enforce this, not just the UI.
+- **Countdowns.** Trips, birthdays, the end of a detox. Mark them *every year* for anniversaries.
+- **Days together.** One-on-ones count the days since a date you choose (defaults to when the circle was made).
+
+Two looks: **Cozy** (the default, warm and rounded) and **Paper** (ink and hairlines). Switch under your name → *Look*; it's remembered per device.
+
 No build step: plain HTML, CSS and ES modules.
 
 ## Run it
@@ -88,10 +98,10 @@ Open your name (top right) → **Notifications**. Choose **Every status**, **Onl
 
 | | Needs | When it arrives |
 | --- | --- | --- |
-| **Push** (Firebase Cloud Messaging and the `notifyOnStatus` Cloud Function) | **Blaze plan**, plus deploying the function | Any time, even with the app closed |
+| **Push** (Firebase Cloud Messaging and the `notifyOnStatus` / `notifyOnNudge` Cloud Functions) | **Blaze plan**, plus deploying the function | Any time, even with the app closed |
 | **In-browser** (no server) | Nothing extra; also works in local mode | While Self/Status is open in a background tab |
 
-Both use the same tag per person, so one status never shows twice on the same device. Clicking a notification opens that circle.
+Both use the same tag per person, so one status never shows twice on the same device. *Thinking of you* taps follow the same setting: people on *Only needs* or *Nothing* don't get them pushed. Clicking a notification opens that circle.
 
 ### Turning on real push
 
@@ -118,7 +128,9 @@ Function code is in `functions/index.js`. The wording and rules live in `functio
 | File | What it does |
 | --- | --- |
 | `index.html` | Markup and dialogs |
-| `css/style.css` | All styling: paper, ink, hairlines, paint-chip cards |
+| `css/style.css` | Base styling and the Paper look |
+| `css/cozy.css` | The Cozy look (default), layered on top |
+| `js/cozy.js` | Streaks, countdowns, the daily question list (pure helpers) |
 | `js/app.js` | UI, composer, rendering, invites |
 | `js/store-local.js` | localStorage backend (local mode) |
 | `js/store-firebase.js` | Firestore and Auth (Google and guest) backend |
@@ -126,7 +138,7 @@ Function code is in `functions/index.js`. The wording and rules live in `functio
 | `.firebaserc` | Selects the `selfstatus-bddf1` project for the CLI |
 | `firebase-messaging-sw.js` | Service worker that receives push messages |
 | `manifest.webmanifest`, `icons/` | Installable app (needed for iPhone push) |
-| `functions/` | Cloud Function that sends push notifications |
+| `functions/` | Cloud Functions that send push notifications |
 | `firestore.rules` | Security rules |
 
 ## Data model and security
@@ -136,12 +148,18 @@ users/{uid}                      name, notify ('all'|'needs'|'off')
 users/{uid}/tokens/{fcmToken}    createdAt, ua
 groups/{groupId}                 name, kind ('group'|'direct'), members[], memberNames{uid:name}, createdBy, createdAt
 groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image, note, until, setAt, uid, name
+groups/{groupId}/nudges/{id}     from, fromName, to ('all'|uid), at
+groups/{groupId}/countdowns/{id} title, date, yearly, createdBy, createdAt
+groups/{groupId}/days/{YYYY-MM-DD}             {uid: true} for each person who checked in
+groups/{groupId}/questions/{day}/answers/{uid} uid, name, text, at
 ```
 
 - The random group id is the invite code. A signed-in user can read a group by id, but listing only returns your own groups.
 - You can only add or remove **yourself** from a group. One-on-ones cap at two people.
 - Statuses are readable only by members of that circle, and writable only by their owner.
 - `users/{uid}` (your display name) is readable and writable only by you.
+- Nudges, countdowns and check-ins are readable and writable only by members, and nobody can write on someone else's behalf. You can only mark *yourself* as checked in.
+- An answer to the daily question is readable by other members only after they've saved their own answer for that day.
 
 ## Known limits
 
@@ -149,3 +167,4 @@ groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image
 - Linking a Google account that already has its own Self/Status profile is refused. Sign out and sign in with Google instead; the guest's circles stay with the guest.
 - Expired statuses are hidden by the app but not deleted from Firestore until you post or clear again.
 - Push needs the Blaze plan. Without it, notifications only appear while the app is open in a background tab.
+- The daily question and the streak use each person's local date, so people in very different time zones can briefly see different days around midnight.

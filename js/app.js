@@ -2,6 +2,7 @@
 import * as config from './firebase-config.js';
 const { firebaseConfig = null, vapidKey = null } = config;
 import { createLocalStore } from './store-local.js';
+import { dayKey, questionFor, streakInfo, upcoming, daysLabel, daysTogether } from './cozy.js';
 
 /* ------------------------------------------------------------------ */
 /* Vocabulary                                                          */
@@ -25,6 +26,10 @@ const SWATCHES = {
   sage:       '#a3b18a',
   clay:       '#d7a9a0',
   fog:        '#c9c5bb',
+  peach:      '#f2a98a',
+  butter:     '#f3d27a',
+  lilac:      '#b9a7d6',
+  sky:        '#9cc3d9',
 };
 
 const NEEDS = ['Company', 'Quiet', 'A call', 'Food', 'A hand', 'Space', 'A hug', 'Patience'];
@@ -141,6 +146,9 @@ const state = {
   statuses: {},       // groupId -> { uid -> status }
   selected: null,     // groupId
   unwatchers: new Map(),
+  extras: {},         // groupId -> { nudges[], countdowns[], days{} }
+  answers: null,      // { groupId, day, mine, others[], off }
+  nudgeCooldown: new Map(),
 };
 
 const isLive = (s) => s && s.until && s.until > Date.now();
@@ -160,9 +168,10 @@ function myStatus() {
 /* Rendering                                                           */
 /* ------------------------------------------------------------------ */
 
-function chipHTML(s, { name, self = false } = {}) {
+function chipHTML(s, { name, self = false, nudgeTo = null, groupId = null } = {}) {
   const displayName = esc(name ?? s?.name ?? 'Someone');
   const you = self ? '<small>you</small>' : '';
+  const nudge = nudgeTo ? nudgeButton(groupId, nudgeTo, 'chip-nudge') : '';
 
   if (!s || !isLive(s)) {
     const lapsed = s && !isLive(s);
@@ -175,6 +184,7 @@ function chipHTML(s, { name, self = false } = {}) {
         <div class="chip-body">
           <h3 class="chip-name">${displayName}${you}</h3>
           <p class="chip-headline muted">${lapsed ? `Was ${esc(KINDS[s.kind]?.label.toLowerCase() || 'set')}, ended ${fmtSpan(Date.now() - s.until)} ago.` : 'No status shared.'}</p>
+          ${nudge}
         </div>
       </article>`;
   }
@@ -210,6 +220,7 @@ function chipHTML(s, { name, self = false } = {}) {
           <dt>Left</dt><dd>${fmtSpan(left)}</dd>
           ${pips}
         </dl>
+        ${nudge}
       </div>
     </article>`;
 }
@@ -266,7 +277,10 @@ function renderStage() {
   const uid = store.me().uid;
   const byUser = state.statuses[g.id] || {};
   const order = [uid, ...g.members.filter((m) => m !== uid)];
-  const chips = order.map((m) => chipHTML(byUser[m], { name: g.memberNames?.[m], self: m === uid })).join('');
+  const isGroup = g.kind !== 'direct';
+  const chips = order.map((m) => chipHTML(byUser[m], {
+    name: g.memberNames?.[m], self: m === uid, groupId: g.id, nudgeTo: isGroup && m !== uid ? m : null,
+  })).join('');
   const waiting = g.kind === 'direct' && g.members.length < 2;
 
   stage.innerHTML = `
@@ -281,10 +295,116 @@ function renderStage() {
       </div>
     </div>
     ${waiting ? '<p class="muted small" style="margin-top:-12px;margin-bottom:24px">Send the invite link to the one person you want here. Once they join, it closes.</p>' : ''}
-    <div class="chips">${chips}</div>`;
+    ${waiting ? '' : circleBarHTML(g)}
+    <div class="chips">${chips}</div>
+    ${waiting ? '' : `<div class="extras">${questionHTML(g)}${countdownsHTML(g)}</div>`}`;
+}
+
+/* ---------- circle features: streak, together, nudges, question, countdowns ---------- */
+
+function nudgeButton(groupId, to, cls = '') {
+  const cooling = (state.nudgeCooldown.get(`${groupId}:${to}`) || 0) > Date.now();
+  return `<button class="nudge ${cls}" data-act="nudge" data-to="${esc(to)}" ${cooling ? 'disabled' : ''}>
+    <span aria-hidden="true">♥</span> ${cooling ? 'Sent' : 'Thinking of you'}</button>`;
+}
+
+function circleBarHTML(g) {
+  const uid = store.me().uid;
+  const ex = state.extras[g.id] || {};
+  const st = streakInfo(ex.days || {}, g.members);
+  const iDid = st.todayDone.includes(uid);
+  const streak = `
+    <div class="streak ${st.todayComplete ? 'lit' : ''}" title="Days in a row that everyone here checked in. Posting a status, sending a thought or answering the daily question counts.">
+      <span class="streak-n">${st.streak}</span>
+      <span class="streak-l">day streak<small>${st.todayDone.length}/${g.members.length} in today${iDid ? '' : ' · not you yet'}</small></span>
+    </div>`;
+  const together = g.kind === 'direct' && g.members.length === 2
+    ? `<button class="together" data-act="since" title="Change the date">
+         <span class="streak-n">${daysTogether(g.since || g.createdAt)}</span>
+         <span class="streak-l">days together<small>since ${new Date(g.since || g.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}</small></span>
+       </button>` : '';
+  const other = g.members.find((m) => m !== uid);
+  const nudgeAll = g.kind === 'direct'
+    ? (other ? nudgeButton(g.id, other, 'bar-nudge') : '')
+    : nudgeButton(g.id, 'all', 'bar-nudge').replace('Thinking of you', 'Thinking of you all');
+  const last = (ex.nudges || []).find((n) => n.from !== uid && (n.to === uid || n.to === 'all') && Date.now() - n.at < 864e5);
+  const lastLine = last ? `<p class="last-nudge"><span aria-hidden="true">♥</span> ${esc(last.fromName || 'Someone')} is thinking of you <span class="muted">· ${fmtSpan(Date.now() - last.at)} ago</span></p>` : '';
+  return `<div class="circle-bar">${streak}${together}<div class="bar-end">${nudgeAll}</div></div>${lastLine}`;
+}
+
+function questionHTML(g) {
+  const day = dayKey();
+  const q = questionFor(g.id, day);
+  const a = state.answers && state.answers.groupId === g.id && state.answers.day === day ? state.answers : { mine: null, others: [] };
+  let body;
+  if (a.mine) {
+    const answered = new Set([store.me().uid, ...a.others.map((o) => o.uid)]);
+    const waiting = g.members.filter((m) => !answered.has(m)).map((m) => g.memberNames?.[m] || 'Someone');
+    body = `
+      <ul class="answers">
+        <li class="own"><b>You</b><p>${esc(a.mine.text)}</p></li>
+        ${a.others.map((o) => `<li><b>${esc(g.memberNames?.[o.uid] || o.name || 'Someone')}</b><p>${esc(o.text)}</p></li>`).join('')}
+      </ul>
+      ${waiting.length ? `<p class="muted small">Waiting for ${esc(waiting.join(', '))}.</p>` : ''}
+      <button class="link" data-act="answer">Edit my answer</button>`;
+  } else {
+    body = `
+      <p class="muted small">Answers stay hidden until you’ve answered too.</p>
+      <button class="btn" data-act="answer">Answer</button>`;
+  }
+  return `
+    <section class="card question">
+      <p class="eyebrow">Today’s question</p>
+      <h3 class="q">${esc(q)}</h3>
+      ${body}
+    </section>`;
+}
+
+function countdownsHTML(g) {
+  const list = upcoming((state.extras[g.id] || {}).countdowns || []).slice(0, 6);
+  const items = list.map((c) => `
+    <li class="${c.days === 0 ? 'today' : ''}">
+      <span class="cd-days">${c.days === 0 ? '★' : c.days}</span>
+      <span class="cd-text"><b>${esc(c.title)}</b><small>${daysLabel(c.days)} · ${new Date(c.next).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}${c.yearly ? ' · every year' : ''}</small></span>
+      <button class="cd-remove" data-countdown-remove="${esc(c.id)}" aria-label="Remove ${esc(c.title)}">×</button>
+    </li>`).join('');
+  return `
+    <section class="card countdowns">
+      <p class="eyebrow">Coming up</p>
+      ${items ? `<ul class="cd-list">${items}</ul>` : '<p class="muted small">Birthdays, anniversaries, a trip, the end of a busy week — count down to them together.</p>'}
+      <button class="link" data-act="add-countdown">+ Add countdown</button>
+    </section>`;
+}
+
+/** Tick today's box for the streak in each circle (quietly; never blocks the action). */
+function checkIn(groupIds) {
+  const day = dayKey();
+  for (const gid of groupIds) {
+    if (state.extras[gid]?.days?.[day]?.[store.me().uid]) continue;
+    store.markDay(gid, day).catch((e) => console.warn('check-in', e));
+  }
+}
+
+/** Keep a listener on today's answers for the circle on screen (re-made at midnight or on switch). */
+function ensureAnswerWatch() {
+  const gid = state.selected;
+  const day = dayKey();
+  if (state.answers && state.answers.groupId === gid && state.answers.day === day) return;
+  state.answers?.off?.();
+  state.answers = null;
+  if (!gid) return;
+  const entry = { groupId: gid, day, mine: null, others: [], off: null };
+  state.answers = entry;
+  entry.off = store.watchAnswers(gid, day, ({ mine, others }) => {
+    if (state.answers !== entry) return;
+    entry.mine = mine;
+    entry.others = others;
+    renderStage();
+  });
 }
 
 function render() {
+  ensureAnswerWatch();
   renderRail();
   renderStage();
 }
@@ -393,16 +513,61 @@ function openCircleFromURL(href = location.href) {
 
 function syncWatchers() {
   const ids = new Set(state.groups.map((g) => g.id));
-  for (const [id, off] of state.unwatchers) {
-    if (!ids.has(id)) { off(); state.unwatchers.delete(id); delete state.statuses[id]; }
+  for (const [id, offs] of state.unwatchers) {
+    if (!ids.has(id)) {
+      offs.forEach((off) => off());
+      state.unwatchers.delete(id);
+      delete state.statuses[id];
+      delete state.extras[id];
+    }
   }
   for (const id of ids) {
     if (state.unwatchers.has(id)) continue;
-    state.unwatchers.set(id, store.watchStatuses(id, (byUser) => {
-      state.statuses[id] = byUser;
-      render();
-      noticeNewPosts(id, byUser);
-    }));
+    const ex = (state.extras[id] ||= { nudges: [], countdowns: [], days: {} });
+    state.unwatchers.set(id, [
+      store.watchStatuses(id, (byUser) => {
+        state.statuses[id] = byUser;
+        render();
+        noticeNewPosts(id, byUser);
+      }),
+      store.watchNudges(id, (list) => {
+        ex.nudges = list;
+        noticeNudges(id, list);
+        if (id === state.selected) renderStage();
+      }),
+      store.watchCountdowns(id, (list) => {
+        ex.countdowns = list;
+        if (id === state.selected) renderStage();
+      }),
+      store.watchDays(id, (days) => {
+        ex.days = days;
+        if (id === state.selected) renderStage();
+      }),
+    ]);
+  }
+}
+
+/** Show a "thinking of you" when one arrives for me (toast, or a notification if the tab is hidden). */
+const seenNudges = new Map(); // groupId -> Set(ids)
+async function noticeNudges(groupId, list) {
+  const prev = seenNudges.get(groupId);
+  seenNudges.set(groupId, new Set(list.map((n) => n.id)));
+  if (!prev) return; // baseline
+  const uid = store.me().uid;
+  const fresh = list.filter((n) => !prev.has(n.id) && n.from !== uid && (n.to === uid || n.to === 'all') && Date.now() - n.at < 10 * 60e3);
+  for (const n of fresh) {
+    const g = state.groups.find((x) => x.id === groupId);
+    const title = `${n.fromName || 'Someone'} is thinking of you`;
+    if (document.visibilityState === 'visible') { toast(`♥ ${title}`); continue; }
+    if (!store.pushEnabled() || store.notifyPref() === 'off') continue;
+    const opts = {
+      body: g && g.kind !== 'direct' ? g.name : '♥', tag: `nudge-${n.from}`, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
+      data: { url: new URL(`?circle=${encodeURIComponent(groupId)}`, location.href).toString() },
+    };
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
+    } catch (e) { console.warn('notification', e); }
   }
 }
 
@@ -622,6 +787,7 @@ async function onPost(e) {
     const stale = state.groups.map((g) => g.id).filter((id) => !audience.includes(id) && state.statuses[id]?.[uid]);
     await store.publishStatus(audience, status);
     if (stale.length) await store.clearStatus(stale);
+    checkIn(audience);
     $('#composer').close();
     toast(kind === 'detox' ? `Offline until ${fmtClock(until)}` : 'Status posted');
   } catch (ex) {
@@ -728,6 +894,59 @@ function wire() {
     if (t.dataset.circle) { state.selected = t.dataset.circle; render(); return; }
 
     if (t.dataset.act === 'invite') { copyInvite(state.selected); return; }
+
+    if (t.dataset.act === 'nudge') {
+      const gid = state.selected;
+      const to = t.dataset.to;
+      const key = `${gid}:${to}`;
+      if ((state.nudgeCooldown.get(key) || 0) > Date.now()) return;
+      state.nudgeCooldown.set(key, Date.now() + 30_000);
+      setTimeout(renderStage, 30_100);
+      renderStage();
+      try {
+        await store.sendNudge(gid, to);
+        checkIn([gid]);
+        toast('♥ Sent');
+      } catch (err) {
+        console.error(err);
+        state.nudgeCooldown.delete(key);
+        renderStage();
+        toast('Couldn’t send that');
+      }
+      return;
+    }
+
+    if (t.dataset.act === 'answer') {
+      const day = dayKey();
+      $('#question-text').textContent = questionFor(state.selected, day);
+      $('#question-answer').value = state.answers?.mine?.text || '';
+      $('#question-error').textContent = '';
+      $('#question-form').dataset.day = day;
+      $('#question-dialog').showModal();
+      return;
+    }
+
+    if (t.dataset.act === 'add-countdown') {
+      $('#countdown-form').reset();
+      $('#countdown-error').textContent = '';
+      $('#countdown-dialog').showModal();
+      return;
+    }
+
+    if (t.dataset.countdownRemove) {
+      const c = (state.extras[state.selected]?.countdowns || []).find((x) => x.id === t.dataset.countdownRemove);
+      if (c && confirm(`Remove “${c.title}” for everyone in this circle?`)) {
+        await store.removeCountdown(state.selected, c.id).catch((err) => { console.error(err); toast('Couldn’t remove that'); });
+      }
+      return;
+    }
+
+    if (t.dataset.act === 'since') {
+      const g = state.groups.find((x) => x.id === state.selected);
+      $('#since-date').value = dayKey(new Date(g?.since || g?.createdAt || Date.now()));
+      $('#since-dialog').showModal();
+      return;
+    }
     if (t.dataset.act === 'leave') {
       const g = state.groups.find((x) => x.id === state.selected);
       if (g && confirm(`Leave “${g.kind === 'direct' ? 'this one-on-one' : g.name}”? Your status will be removed from it.`)) {
@@ -738,6 +957,57 @@ function wire() {
   });
 
   $('#set-status').addEventListener('click', openComposer);
+
+  $('#question-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = $('#question-answer').value.trim();
+    if (!text) { $('#question-error').textContent = 'Write something first.'; return; }
+    const gid = state.selected;
+    try {
+      await store.answerQuestion(gid, e.target.dataset.day, text.slice(0, 500));
+      checkIn([gid]);
+      $('#question-dialog').close();
+      toast('Answer shared');
+    } catch (err) {
+      console.error(err);
+      $('#question-error').textContent = 'Couldn’t save that. Try again.';
+    }
+  });
+
+  $('#countdown-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = $('#countdown-title').value.trim();
+    const value = $('#countdown-date').value; // YYYY-MM-DD
+    if (!title || !value) { $('#countdown-error').textContent = 'Give it a name and a date.'; return; }
+    const [y, m, d] = value.split('-').map(Number);
+    const date = new Date(y, m - 1, d).getTime();
+    const yearly = $('#countdown-yearly').checked;
+    if (!yearly && date < new Date().setHours(0, 0, 0, 0)) { $('#countdown-error').textContent = 'That date has passed — tick “every year” for birthdays and anniversaries.'; return; }
+    try {
+      await store.addCountdown(state.selected, { title: title.slice(0, 60), date, yearly });
+      $('#countdown-dialog').close();
+      toast('Countdown added');
+    } catch (err) {
+      console.error(err);
+      $('#countdown-error').textContent = 'Couldn’t save that. Try again.';
+    }
+  });
+
+  $('#since-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const value = $('#since-date').value;
+    if (!value) return;
+    const [y, m, d] = value.split('-').map(Number);
+    const ms = new Date(y, m - 1, d).getTime();
+    if (ms > Date.now()) return;
+    try {
+      await store.setSince(state.selected, ms);
+      $('#since-dialog').close();
+    } catch (err) {
+      console.error(err);
+      toast('Couldn’t save that');
+    }
+  });
   $('#clear-status').addEventListener('click', async () => {
     const uid = store.me().uid;
     const ids = state.groups.map((g) => g.id).filter((id) => state.statuses[id]?.[uid]);
@@ -775,6 +1045,8 @@ function wire() {
       $('#link-google').hidden = !me.guest;
     }
     renderNotifySection();
+    const theme = document.documentElement.dataset.theme || 'cozy';
+    document.querySelectorAll('#theme-picker input').forEach((i) => { i.checked = i.value === theme; });
     $('#profile-explain').textContent = store.mode === 'local'
       ? 'Local mode: this tab is one person. Open another tab to be someone else.'
       : 'Your name is shown to everyone in your circles.';
@@ -793,6 +1065,13 @@ function wire() {
       const msg = store.authError(e);
       if (msg) $('#profile-error').textContent = msg;
     }
+  });
+
+  $('#theme-picker').addEventListener('change', (e) => {
+    const theme = e.target.value;
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('selfstatus:theme', theme); } catch {}
+    document.querySelector('meta[name="theme-color"]').content = theme === 'cozy' ? '#fdf5ec' : '#efebe2';
   });
 
   $('#notify-pref').addEventListener('change', async (e) => {
