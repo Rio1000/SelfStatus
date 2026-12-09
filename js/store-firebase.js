@@ -24,6 +24,7 @@ function wantsEmulator() {
 
 const friendlyAuthError = (e) => ({
   'auth/popup-closed-by-user': null,
+  'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow pop-ups for this site, then try again.',
   'auth/cancelled-popup-request': null,
   'auth/operation-not-allowed': 'That sign-in method isn’t enabled in the Firebase console yet.',
   'auth/unauthorized-domain': `This domain (${location.hostname}) isn’t on the Firebase project’s authorized domains list.`,
@@ -106,12 +107,18 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
     return token;
   }
 
+  // A full-page redirect only works reliably where the app is served from the
+  // auth domain itself (Firebase Hosting). Elsewhere, such as GitHub Pages,
+  // browsers that partition third-party storage lose the result, so ask for pop-ups instead.
+  const onAuthDomain = location.hostname === config.authDomain
+    || location.hostname === `${config.projectId}.web.app`;
+
   async function withPopupFallback(popupFn, redirectFn) {
     try {
       return await popupFn();
     } catch (e) {
-      // Some mobile browsers block popups: fall back to a full-page redirect.
-      if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+      const blocked = e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment';
+      if (blocked && onAuthDomain) {
         await redirectFn();
         return new Promise(() => {}); // page is navigating away
       }

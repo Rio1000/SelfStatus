@@ -13,7 +13,8 @@ const { isFreshPost, wants, buildNotification, DEAD_TOKEN_CODES } = require('./n
 initializeApp();
 const db = getFirestore();
 
-// Where notification clicks open the app. Defaults to Firebase Hosting.
+// Where notification clicks open the app: set in functions/.env (GitHub Pages),
+// falling back to Firebase Hosting.
 const APP_URL = defineString('APP_URL', { default: '' });
 const appUrl = () => APP_URL.value() || `https://${process.env.GCLOUD_PROJECT}.web.app/`;
 

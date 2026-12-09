@@ -37,7 +37,7 @@ The config alone isn't enough. In the [Firebase console](https://console.firebas
 1. **Authentication → Sign-in method**:
    - Enable **Google**. Pick a support email and save.
    - Enable **Anonymous**, for "Continue as guest".
-2. **Authentication → Settings → Authorized domains**: `localhost` and the project's `*.web.app` / `*.firebaseapp.com` domains are there by default. Add any other domain you host on, such as `yourname.github.io`.
+2. **Authentication → Settings → Authorized domains**: add `rio1000.github.io` (GitHub Pages). `localhost` and the project's own Firebase domains are there by default.
 3. **Firestore Database → Create database** if you haven't yet. Choose production mode and any region.
 4. **Deploy the security rules.** Until you do, production mode blocks every read and write.
    - Console: open **Firestore → Rules**, paste [`firestore.rules`](firestore.rules), then click **Publish**.
@@ -61,13 +61,18 @@ firebase deploy --only firestore:rules
 
 `.firebaserc` already selects `selfstatus-bddf1`, so no `firebase use` is needed.
 
-### Hosting (optional)
+## Hosting on GitHub Pages
 
-```bash
-firebase deploy --only hosting
-```
+The app is served from **https://rio1000.github.io/SelfStatus/**: *Settings → Pages → Deploy from a branch*, with the folder set to `/ (root)`. Pages redeploys on every push to that branch. `.nojekyll` makes Pages serve the files as they are, and every path in the app is relative, so the `/SelfStatus/` sub-path just works.
 
-The app is then served at `https://selfstatus-bddf1.web.app`.
+Two things outside GitHub need to know about that address:
+
+- **Firebase Auth.** In *Authentication → Settings → Authorized domains*, add `rio1000.github.io`. Without it, Google sign-in fails with "unauthorized domain".
+- **Notification clicks.** `functions/.env` sets `APP_URL=https://rio1000.github.io/SelfStatus/`. Redeploy the function if you change it.
+
+On GitHub Pages, Google sign-in uses a pop-up. A full-page redirect isn't reliable on Pages, because Safari and newer Chrome partition storage when the sign-in page (`selfstatus-bddf1.firebaseapp.com`) is on a different domain from the app. If a browser blocks the pop-up, the app asks the person to allow pop-ups.
+
+*(Firebase Hosting works too: `firebase deploy --only hosting` serves the app at `selfstatus-bddf1.web.app`, where the redirect fallback is also available.)*
 
 ### Local development with emulators
 
@@ -102,7 +107,7 @@ Both use the same tag per person, so one status never shows twice on the same de
    ```
 
 3. *(Optional)* **Use your own Web Push key.** Go to *Project settings → Cloud Messaging → Web Push certificates → Generate key pair*, then put the public key in `vapidKey` in `js/firebase-config.js`. If you leave it `null`, Firebase's default key is used.
-4. **Not hosting on `selfstatus-bddf1.web.app`?** Tell the function where the app lives, so clicks open the right place. Create `functions/.env` containing one line, for example `APP_URL=https://yourname.github.io/SelfStatus/`, then deploy the function again.
+4. Clicks open `APP_URL` from `functions/.env`, which is already set to the GitHub Pages address.
 
 **iPhone and iPad:** web push only works once the app is installed. Open the site in Safari, tap **Share → Add to Home Screen**, open Self/Status from the Home Screen, then turn notifications on. iOS 16.4 or later is required.
 

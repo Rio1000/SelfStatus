@@ -1,4 +1,6 @@
-import { firebaseConfig, vapidKey } from './firebase-config.js';
+// Namespace import, so a config file without the optional exports still loads.
+import * as config from './firebase-config.js';
+const { firebaseConfig = null, vapidKey = null } = config;
 import { createLocalStore } from './store-local.js';
 
 /* ------------------------------------------------------------------ */
