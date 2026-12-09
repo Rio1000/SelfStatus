@@ -105,6 +105,8 @@ Both use the same tag per person, so one status never shows twice on the same de
 
 ### Turning on real push
 
+> **Status (Dec 2026):** `selfstatus-bddf1` is on Blaze. Both functions are capped at 2 instances each (`setGlobalOptions` in `functions/index.js`) to keep the bill bounded.
+
 1. **Upgrade to Blaze.** In the console, open *Usage and billing → Modify plan*. Cloud Functions require it. At this scale it stays within the free allowance, but a card is required. Setting a budget alert is a good idea.
 2. **Deploy the function:**
 
