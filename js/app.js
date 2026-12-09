@@ -708,6 +708,13 @@ function describeDays(days) {
   return DAY_NAMES.filter(([, n]) => set.has(n)).map(([l]) => l).join(', ');
 }
 
+/** "13:30" in the person's own clock style ("1:30 PM" or "13:30"). */
+function clockOf(hm) {
+  const [h, m] = String(hm).split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return String(hm);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 function renderRoutines() {
   const names = (ids) => ids.map((id) => state.groups.find((g) => g.id === id)).filter(Boolean).map((g) => circleTitle(g)).join(', ') || '<i>no circles</i>';
   $('#routine-list').innerHTML = routines.length
@@ -715,7 +722,7 @@ function renderRoutines() {
       <li style="--c:${safeColor(r.color)}">
         <span class="r-sw"></span>
         <span class="r-text"><b>${esc(KINDS[r.kind]?.label || r.kind)}${r.headline ? ` — ${esc(r.headline)}` : ''}</b>
-          <small>${describeDays(r.days)} · ${esc(r.start)}–${esc(r.end)} · ${names(r.groups)}</small></span>
+          <small>${describeDays(r.days)} · ${esc(clockOf(r.start))}–${esc(clockOf(r.end))} · ${names(r.groups)}</small></span>
         <button type="button" class="cd-remove" data-routine-remove="${esc(r.id)}" aria-label="Remove routine">×</button>
       </li>`).join('')
     : '<li class="muted small">No routines yet.</li>';
