@@ -2,7 +2,7 @@
 import * as config from './firebase-config.js';
 const { firebaseConfig = null, vapidKey = null } = config;
 import { createLocalStore } from './store-local.js';
-import { dayKey, questionFor, streakInfo, upcoming, daysLabel, daysTogether } from './cozy.js';
+import { dayKey, questionFor, streakInfo, windowStart, countBack, upcoming, daysLabel, daysTogether } from './cozy.js';
 
 /* ------------------------------------------------------------------ */
 /* Vocabulary                                                          */
@@ -308,14 +308,43 @@ function nudgeButton(groupId, to, cls = '') {
     <span aria-hidden="true">♥</span> ${cooling ? 'Sent' : 'Thinking of you'}</button>`;
 }
 
+/**
+ * The part of a long streak that's older than the live window. Looked up once,
+ * then remembered on this device, so after that it costs about one read a day.
+ * Returns null while it's being looked up.
+ */
+const olderRuns = new Map(); // groupId -> { key, run }
+function olderRunFor(g, edge) {
+  const members = [...g.members].sort().join(',');
+  const key = `${edge}|${members}`;
+  const known = olderRuns.get(g.id);
+  if (known?.key === key) return known.run;
+  olderRuns.set(g.id, { key, run: null });
+  const storageKey = `selfstatus:streak:${g.id}`;
+  let cached = null;
+  try {
+    const c = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (c && c.members === members) cached = { end: c.end, run: c.run };
+  } catch {}
+  countBack((from, to) => store.getDays(g.id, from, to), g.members, edge, cached)
+    .then((run) => {
+      olderRuns.set(g.id, { key, run });
+      try { localStorage.setItem(storageKey, JSON.stringify({ end: edge, run, members })); } catch {}
+      if (g.id === state.selected) renderStage();
+    })
+    .catch((e) => { console.warn('streak history', e); olderRuns.set(g.id, { key, run: 0 }); });
+  return null;
+}
+
 function circleBarHTML(g) {
   const uid = store.me().uid;
   const ex = state.extras[g.id] || {};
   const st = streakInfo(ex.days || {}, g.members);
+  const total = st.streak + (st.edge ? olderRunFor(g, st.edge) || 0 : 0);
   const iDid = st.todayDone.includes(uid);
   const streak = `
     <div class="streak ${st.todayComplete ? 'lit' : ''}" title="Days in a row that everyone here checked in. Posting a status, sending a thought or answering the daily question counts.">
-      <span class="streak-n">${st.streak}</span>
+      <span class="streak-n">${total}</span>
       <span class="streak-l">day streak<small>${st.todayDone.length}/${g.members.length} in today${iDid ? '' : ' · not you yet'}</small></span>
     </div>`;
   const together = g.kind === 'direct' && g.members.length === 2
@@ -539,7 +568,7 @@ function syncWatchers() {
         ex.countdowns = list;
         if (id === state.selected) renderStage();
       }),
-      store.watchDays(id, (days) => {
+      store.watchDays(id, windowStart(), (days) => {
         ex.days = days;
         if (id === state.selected) renderStage();
       }),

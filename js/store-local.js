@@ -216,8 +216,16 @@ export function createLocalStore() {
       save(d);
     },
 
-    watchDays(groupId, cb) {
-      return subscribe(() => cb({ ...(data().days?.[groupId] || {}) }));
+    watchDays(groupId, fromDay, cb) {
+      return subscribe(() => {
+        const all = data().days?.[groupId] || {};
+        cb(Object.fromEntries(Object.entries(all).filter(([day]) => day >= fromDay)));
+      });
+    },
+
+    async getDays(groupId, from, to) {
+      const all = data().days?.[groupId] || {};
+      return Object.fromEntries(Object.entries(all).filter(([day]) => day >= from && day <= to));
     },
 
     async answerQuestion(groupId, day, text) {

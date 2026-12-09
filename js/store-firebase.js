@@ -45,7 +45,7 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
   const {
     getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where,
     onSnapshot, serverTimestamp, writeBatch, arrayUnion, arrayRemove, deleteField,
-    connectFirestoreEmulator, addDoc, orderBy, limit, documentId,
+    connectFirestoreEmulator, addDoc, orderBy, limit, documentId, getDocs,
   } = F;
 
   const app = initializeApp(config);
@@ -365,16 +365,23 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
       await setDoc(doc(db, 'groups', groupId, 'days', day), { [me.uid]: true }, { merge: true });
     },
 
-    watchDays(groupId, cb) {
-      // Enough history for any realistic streak. (Firestore can't scan document
-      // IDs in descending order, so filter from a cutoff instead.)
-      const cutoff = new Date(Date.now() - 400 * 864e5).toISOString().slice(0, 10);
-      const q = query(collection(db, 'groups', groupId, 'days'), where(documentId(), '>=', cutoff));
+    /** Live check-ins for the streak window only (since `fromDay`), so opening the app stays cheap. */
+    watchDays(groupId, fromDay, cb) {
+      const q = query(collection(db, 'groups', groupId, 'days'), where(documentId(), '>=', fromDay));
       return listenRetrying(q, (snap) => {
         const out = {};
         snap.forEach((d) => { out[d.id] = d.data(); });
         cb(out);
       }, 'days listener');
+    },
+
+    /** One-off read of older check-ins, from..to inclusive (YYYY-MM-DD). */
+    async getDays(groupId, from, to) {
+      const q = query(collection(db, 'groups', groupId, 'days'),
+        where(documentId(), '>=', from), where(documentId(), '<=', to));
+      const out = {};
+      (await getDocs(q)).forEach((d) => { out[d.id] = d.data(); });
+      return out;
     },
 
     async answerQuestion(groupId, day, text) {

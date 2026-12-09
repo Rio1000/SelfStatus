@@ -67,17 +67,55 @@ export function questionFor(groupId, day) {
  * Today only counts once everyone has; until then the streak runs to yesterday.
  * Returns { streak, todayDone: [uids], todayComplete }.
  */
+/** How many recent days the live listener keeps (today included). Older days are looked up once and cached. */
+export const STREAK_WINDOW = 35;
+export const windowStart = (today = dayKey()) => shiftDay(today, -(STREAK_WINDOW - 1));
+export { shiftDay };
+
+const everyoneIn = (days, members, day) => members.length > 0 && members.every((m) => days[day]?.[m]);
+
+/**
+ * Streak from the live window. If the run reaches the window's oldest day,
+ * `edge` is the day just before the window: the caller adds the run that ends
+ * there (see countBack), which isn't in `days`.
+ */
 export function streakInfo(days, members, today = dayKey()) {
-  const everyone = (day) => members.length > 0 && members.every((m) => days[day]?.[m]);
   const todayDone = members.filter((m) => days[today]?.[m]);
-  const todayComplete = everyone(today);
+  const todayComplete = everyoneIn(days, members, today);
+  const start = windowStart(today);
   let streak = 0;
   let cursor = todayComplete ? today : shiftDay(today, -1);
-  while (everyone(cursor)) {
+  while (cursor >= start && everyoneIn(days, members, cursor)) {
     streak++;
     cursor = shiftDay(cursor, -1);
   }
-  return { streak, todayDone, todayComplete };
+  const edge = cursor < start ? cursor : null;
+  return { streak, todayDone, todayComplete, edge };
+}
+
+/**
+ * Days in a row, ending at `end`, on which every member checked in, fetching
+ * history in chunks with fetchDays(from, to) -> { day: {uid: true} }.
+ * `cached` ({ end, run }) is a previous answer for an earlier end: only the
+ * days after it are fetched, so a long streak costs about one read a day.
+ */
+export async function countBack(fetchDays, members, end, cached = null, chunk = 90) {
+  const useCache = cached && cached.end <= end;
+  if (useCache && cached.end === end) return cached.run;
+  let run = 0;
+  let cursor = end;
+  for (let i = 0; i < 40; i++) {
+    let from = shiftDay(cursor, -(chunk - 1));
+    if (useCache && cached.end >= from) from = shiftDay(cached.end, 1);
+    const days = await fetchDays(from, cursor);
+    while (cursor >= from && everyoneIn(days, members, cursor)) {
+      run++;
+      cursor = shiftDay(cursor, -1);
+    }
+    if (cursor >= from) return run;                          // found the gap
+    if (useCache && cursor === cached.end) return run + cached.run;
+  }
+  return run;
 }
 
 /** Next occurrence (local midnight, ms) of a countdown; yearly ones roll over. Null if it's past. */
