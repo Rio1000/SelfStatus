@@ -70,6 +70,11 @@
           <button class="btn" id="set-status">Set status</button>
           <button class="btn ghost" id="clear-status" hidden>Clear</button>
         </div>
+        <div class="quick-actions">
+          <button class="quick" id="home-safe" title="Tell all your circles you got home safe"><span aria-hidden="true">🏠</span> Home safe</button>
+          <button class="quick" id="open-month"><span aria-hidden="true">▦</span> Your month</button>
+          <button class="quick" id="open-routines"><span aria-hidden="true">↻</span> Routines</button>
+        </div>
       </section>
 
       <section class="circles">
@@ -230,6 +235,33 @@
         </div>
         <p class="hint" id="notify-hint"></p>
       </div>
+      <div class="account" id="quiet-section">
+        <p class="eyebrow">Quiet hours &amp; reminders</p>
+        <label class="field check"><input type="checkbox" id="quiet-on"> <span>Quiet hours — no notifications between</span></label>
+        <div class="time-row">
+          <input type="time" id="quiet-from" value="22:00" step="900" aria-label="Quiet from">
+          <span>and</span>
+          <input type="time" id="quiet-to" value="07:00" step="900" aria-label="Quiet until">
+        </div>
+        <label class="field check"><input type="checkbox" id="quiet-needs"> <span>Still let <b>Need</b> statuses through</span></label>
+        <label class="field check"><input type="checkbox" id="reminders-on"> <span>Evening reminder (8pm) if I haven’t checked in to a circle today</span></label>
+        <p class="hint" id="quiet-hint"></p>
+      </div>
+      <div class="account" id="widget-section">
+        <p class="eyebrow">iPhone widget</p>
+        <p class="account-line" id="widget-state"></p>
+        <ol class="steps" id="widget-steps">
+          <li>Install <b>Scriptable</b> (free) from the App Store.</li>
+          <li>Tap <b>Copy widget script</b> below. In Scriptable, tap <b>+</b>, paste, and name it <i>Self/Status</i>.</li>
+          <li>Long-press your Home Screen → <b>+</b> → <b>Scriptable</b> → pick a size → <b>Add Widget</b>. Long-press the new widget → <b>Edit Widget</b> → Script: <i>Self/Status</i>.</li>
+        </ol>
+        <div class="account-actions">
+          <button class="btn" type="button" id="widget-copy">Copy widget script</button>
+          <button class="link" type="button" id="widget-reset">New private link</button>
+          <button class="link" type="button" id="widget-remove">Turn off</button>
+        </div>
+        <p class="hint" id="widget-hint">The script holds a private link to your circles’ statuses. Don’t share it; “New private link” stops the old one working.</p>
+      </div>
       <p class="muted small" id="profile-explain"></p>
       <footer class="sheet-foot">
         <button class="btn" type="submit">Save</button>
@@ -295,6 +327,71 @@
       <p class="muted small">Your first date, the day you met, the day you moved in — whatever you two count from.</p>
       <footer class="sheet-foot">
         <button class="btn" type="submit">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Your month -->
+  <dialog id="month-dialog" class="sheet small-sheet">
+    <form method="dialog" id="month-form">
+      <header class="sheet-head">
+        <p class="eyebrow">Your month</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <div class="month-nav">
+        <button type="button" class="link" id="month-prev" aria-label="Previous month">←</button>
+        <h2 class="display small" id="month-title"></h2>
+        <button type="button" class="link" id="month-next" aria-label="Next month">→</button>
+      </div>
+      <div class="month-grid" id="month-grid"></div>
+      <div class="month-day" id="month-day"></div>
+      <p class="muted small" id="month-summary"></p>
+      <p class="muted small">Only you can see this. Each square is a day, in the colours you posted.</p>
+    </form>
+  </dialog>
+
+  <!-- Routines -->
+  <dialog id="routines-dialog" class="sheet">
+    <form method="dialog" id="routine-form" novalidate>
+      <header class="sheet-head">
+        <p class="eyebrow">Routines</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <p class="muted small" id="routines-explain">A routine posts a status for you on a schedule — <i>Focus</i> on weekday mornings, <i>Detox</i> on Sundays — even when the app is closed. It won’t replace a status you set yourself.</p>
+      <ul class="routine-list" id="routine-list"></ul>
+
+      <h3 class="sub">Add a routine</h3>
+      <fieldset class="field">
+        <legend>Kind</legend>
+        <div class="tags" id="routine-kind"></div>
+      </fieldset>
+      <label class="field">
+        <span class="legend">In a few words</span>
+        <input id="routine-headline" maxlength="60" placeholder="Deep work — back at lunch">
+      </label>
+      <fieldset class="field">
+        <legend>Colour</legend>
+        <div class="swatches" id="routine-colors"></div>
+      </fieldset>
+      <fieldset class="field">
+        <legend>On</legend>
+        <div class="tags" id="routine-days"></div>
+      </fieldset>
+      <fieldset class="field">
+        <legend>From – to</legend>
+        <div class="time-row">
+          <input type="time" id="routine-start" value="09:00" step="900" aria-label="Start">
+          <span>to</span>
+          <input type="time" id="routine-end" value="12:00" step="900" aria-label="End">
+        </div>
+      </fieldset>
+      <fieldset class="field">
+        <legend>Share with</legend>
+        <div class="audience" id="routine-groups"></div>
+      </fieldset>
+      <p class="form-error" id="routine-error" role="alert"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit" id="routine-add">Add routine</button>
       </footer>
     </form>
   </dialog>

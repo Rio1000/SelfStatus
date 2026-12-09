@@ -21,16 +21,48 @@ service cloud.firestore {
       return uid() in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
     }
 
-    // Your own profile: display name and notification preference.
-    // Only you can read or write it (the Cloud Function reads it with admin rights).
+    function isTime(t) { return t is string && t.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'); }
+
+    // Your own profile: display name, notification settings, time zone (for
+    // quiet hours, reminders and routines) and the key of your iPhone widget.
+    // Only you can read or write it (the Cloud Functions read it with admin rights).
     match /users/{userId} {
       allow read: if signedIn() && userId == uid();
       allow create, update: if signedIn() && userId == uid()
-        && request.resource.data.keys().hasOnly(['name', 'notify'])
+        && request.resource.data.keys().hasOnly(['name', 'notify', 'tz', 'quiet', 'reminders', 'widgetKey'])
         && (!('name' in request.resource.data) || (request.resource.data.name is string
             && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 32))
-        && (!('notify' in request.resource.data) || request.resource.data.notify in ['all', 'needs', 'off']);
+        && (!('notify' in request.resource.data) || request.resource.data.notify in ['all', 'needs', 'off'])
+        && (!('tz' in request.resource.data) || (request.resource.data.tz is string && request.resource.data.tz.size() <= 64))
+        && (!('reminders' in request.resource.data) || request.resource.data.reminders is bool)
+        && (!('widgetKey' in request.resource.data) || request.resource.data.widgetKey == null
+            || (request.resource.data.widgetKey is string && request.resource.data.widgetKey.size() <= 64))
+        && (!('quiet' in request.resource.data) || (
+            request.resource.data.quiet.keys().hasOnly(['on', 'from', 'to', 'needs'])
+            && request.resource.data.quiet.on is bool && request.resource.data.quiet.needs is bool
+            && isTime(request.resource.data.quiet.from) && isTime(request.resource.data.quiet.to)));
       allow delete: if false;
+
+      // Recurring statuses. The scheduled function posts them (and sets lastRun).
+      match /routines/{routineId} {
+        allow read, delete: if signedIn() && userId == uid();
+        allow create, update: if signedIn() && userId == uid()
+          && request.resource.data.keys().hasOnly(['kind', 'color', 'headline', 'days', 'start', 'end', 'groups', 'tz', 'lastRun'])
+          && request.resource.data.kind in ['mind', 'body', 'focus', 'detox', 'need']
+          && request.resource.data.color is string && request.resource.data.color.matches('^#[0-9a-f]{6}$')
+          && request.resource.data.headline is string && request.resource.data.headline.size() <= 60
+          && request.resource.data.days is list && request.resource.data.days.size() > 0 && request.resource.data.days.size() <= 7
+          && isTime(request.resource.data.start) && isTime(request.resource.data.end)
+          && request.resource.data.groups is list && request.resource.data.groups.size() > 0 && request.resource.data.groups.size() <= 20
+          && request.resource.data.tz is string && request.resource.data.tz.size() <= 64;
+      }
+
+      // Your own status history, one document per month ("Your month").
+      match /history/{month} {
+        allow read: if signedIn() && userId == uid();
+        allow create, update: if signedIn() && userId == uid() && month.matches('^[0-9]{4}-[0-9]{2}$');
+        allow delete: if false;
+      }
 
       // Push tokens, one per device. The document id is the FCM token itself.
       match /tokens/{token} {
@@ -40,6 +72,17 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time
           && request.resource.data.ua is string && request.resource.data.ua.size() <= 300;
       }
+    }
+
+    // iPhone widget keys: a secret that lets the widget function read the
+    // statuses in your circles. Nobody can list them; you can see and revoke your own.
+    match /widgetKeys/{key} {
+      allow get, delete: if signedIn() && resource.data.uid == uid();
+      allow create: if signedIn() && key.size() >= 24 && key.size() <= 64
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        && request.resource.data.uid == uid()
+        && request.resource.data.createdAt == request.time;
+      allow list, update: if false;
     }
 
     match /groups/{groupId} {
@@ -90,16 +133,35 @@ service cloud.firestore {
           && request.resource.data.note.size() <= 280;
       }
 
-      // "Thinking of you" taps. Immutable once sent.
+      // "Thinking of you" taps, and "home safe" (type: 'safe'). Immutable once sent.
       match /nudges/{nudgeId} {
         allow read: if signedIn() && isMember(groupId);
         allow create: if signedIn() && isMember(groupId)
-          && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'at'])
+          && request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'at', 'type'])
+          && (!('type' in request.resource.data) || request.resource.data.type in ['safe'])
           && request.resource.data.from == uid()
           && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 32
           && request.resource.data.to is string && request.resource.data.to != uid()
           && request.resource.data.at == request.time;
         allow update, delete: if false;
+      }
+
+      // Reactions to someone's current status: one per person per status,
+      // id "<author>_<reactor>". `for` is the reacted-to status's setAt, so a
+      // new status starts with no reactions. `got` = "I've got it" for a Need.
+      match /reactions/{reactionId} {
+        allow read: if signedIn() && isMember(groupId);
+        allow delete: if signedIn() && resource.data.reactor == uid();
+        allow create, update: if signedIn() && isMember(groupId)
+          && request.resource.data.keys().hasOnly(['author', 'reactor', 'name', 'emoji', 'got', 'for', 'at'])
+          && request.resource.data.reactor == uid()
+          && request.resource.data.author is string && request.resource.data.author != uid()
+          && reactionId == request.resource.data.author + '_' + uid()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 32
+          && (request.resource.data.emoji == null || request.resource.data.emoji in ['♥', '👀', '💪', '🫂', '😂'])
+          && request.resource.data.got is bool
+          && request.resource.data['for'] is int
+          && request.resource.data.at == request.time;
       }
 
       // Shared countdowns. Any member can add or remove one.

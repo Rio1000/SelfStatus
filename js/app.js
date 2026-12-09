@@ -168,10 +168,51 @@ function myStatus() {
 /* Rendering                                                           */
 /* ------------------------------------------------------------------ */
 
-function chipHTML(s, { name, self = false, nudgeTo = null, groupId = null } = {}) {
+const REACTIONS = ['♥', '👀', '💪', '🫂', '😂'];
+
+/** Reactions to one person's current status (in one circle, or several for your own card in the rail). */
+function reactionsFor(groupIds, author) {
+  const out = [];
+  for (const gid of groupIds) {
+    const s = state.statuses[gid]?.[author];
+    if (!isLive(s)) continue;
+    for (const r of state.extras[gid]?.reactions || []) {
+      if (r.author === author && r.for === s.setAt && !out.some((o) => o.reactor === r.reactor)) out.push(r);
+    }
+  }
+  return out;
+}
+
+function reactionsHTML(s, { author, self, groupId, list }) {
+  if (!isLive(s)) return '';
+  const uid = store.me().uid;
+  // On someone else's card your own "got it" shows on the button, so the line
+  // only names the others.
+  const got = list.filter((r) => r.got && (self || !groupId || r.reactor !== uid));
+  const byEmoji = new Map();
+  for (const r of list) if (r.emoji) byEmoji.set(r.emoji, [...(byEmoji.get(r.emoji) || []), r.reactor === uid ? 'You' : r.name]);
+  const gotLine = got.length
+    ? `<p class="got-line"><span aria-hidden="true">🙋</span> ${esc(got.map((r) => r.name).join(', '))} ${got.length === 1 ? 'has' : 'have'} got it</p>` : '';
+  if (self || !groupId) {
+    const summary = [...byEmoji].map(([e, who]) => `<span title="${esc(who.join(', '))}">${e} ${esc(who.join(', '))}</span>`).join('');
+    return `${gotLine}${summary ? `<div class="react-summary">${summary}</div>` : ''}`;
+  }
+  const mine = list.find((r) => r.reactor === uid);
+  const buttons = REACTIONS.map((e) => {
+    const who = byEmoji.get(e) || [];
+    const on = mine?.emoji === e;
+    return `<button class="react ${on ? 'on' : ''}" data-act="react" data-author="${esc(author)}" data-emoji="${e}" aria-pressed="${on}" title="${esc(who.join(', ') || 'React')}">${e}${who.length ? `<small>${who.length}</small>` : ''}</button>`;
+  }).join('');
+  const gotBtn = s.kind === 'need'
+    ? `<button class="got ${mine?.got ? 'on' : ''}" data-act="got" data-author="${esc(author)}" aria-pressed="${!!mine?.got}">${mine?.got ? '🙋 You’ve got it' : '🙋 I’ve got it'}</button>` : '';
+  return `${gotLine}<div class="reacts">${buttons}${gotBtn}</div>`;
+}
+
+function chipHTML(s, { name, self = false, nudgeTo = null, groupId = null, author = null, reactions = null } = {}) {
   const displayName = esc(name ?? s?.name ?? 'Someone');
   const you = self ? '<small>you</small>' : '';
   const nudge = nudgeTo ? nudgeButton(groupId, nudgeTo, 'chip-nudge') : '';
+  const reacts = reactions ? reactionsHTML(s, { author, self, groupId, list: reactions }) : '';
 
   if (!s || !isLive(s)) {
     const lapsed = s && !isLive(s);
@@ -220,6 +261,7 @@ function chipHTML(s, { name, self = false, nudgeTo = null, groupId = null } = {}
           <dt>Left</dt><dd>${fmtSpan(left)}</dd>
           ${pips}
         </dl>
+        ${reacts}
         ${nudge}
       </div>
     </article>`;
@@ -234,7 +276,10 @@ function circleTitle(g) {
 
 function renderRail() {
   const mine = myStatus();
-  $('#my-chip').innerHTML = chipHTML(mine, { name: store.me().name, self: true });
+  const meUid = store.me().uid;
+  $('#my-chip').innerHTML = chipHTML(mine, {
+    name: store.me().name, self: true, author: meUid, reactions: reactionsFor(state.groups.map((g) => g.id), meUid),
+  });
   $('#clear-status').hidden = !isLive(mine);
 
   const list = $('#circle-list');
@@ -280,6 +325,7 @@ function renderStage() {
   const isGroup = g.kind !== 'direct';
   const chips = order.map((m) => chipHTML(byUser[m], {
     name: g.memberNames?.[m], self: m === uid, groupId: g.id, nudgeTo: isGroup && m !== uid ? m : null,
+    author: m, reactions: reactionsFor([g.id], m),
   })).join('');
   const waiting = g.kind === 'direct' && g.members.length < 2;
 
@@ -356,8 +402,14 @@ function circleBarHTML(g) {
   const nudgeAll = g.kind === 'direct'
     ? (other ? nudgeButton(g.id, other, 'bar-nudge') : '')
     : nudgeButton(g.id, 'all', 'bar-nudge').replace('Thinking of you', 'Thinking of you all');
-  const last = (ex.nudges || []).find((n) => n.from !== uid && (n.to === uid || n.to === 'all') && Date.now() - n.at < 864e5);
-  const lastLine = last ? `<p class="last-nudge"><span aria-hidden="true">♥</span> ${esc(last.fromName || 'Someone')} is thinking of you <span class="muted">· ${fmtSpan(Date.now() - last.at)} ago</span></p>` : '';
+  const recent = (ex.nudges || []).filter((n) => n.from !== uid && (n.to === uid || n.to === 'all') && Date.now() - n.at < 864e5);
+  const lastHeart = recent.find((n) => n.type !== 'safe');
+  const lastSafe = recent.find((n) => n.type === 'safe' && Date.now() - n.at < 12 * 3600e3);
+  const ago = (n) => `<span class="muted">· ${fmtSpan(Date.now() - n.at)} ago</span>`;
+  const lastLine = [
+    lastSafe ? `<p class="last-nudge safe"><span aria-hidden="true">🏠</span> ${esc(lastSafe.fromName || 'Someone')} got home safe ${ago(lastSafe)}</p>` : '',
+    lastHeart ? `<p class="last-nudge"><span aria-hidden="true">♥</span> ${esc(lastHeart.fromName || 'Someone')} is thinking of you ${ago(lastHeart)}</p>` : '',
+  ].join('');
   return `<div class="circle-bar">${streak}${together}<div class="bar-end">${nudgeAll}</div></div>${lastLine}`;
 }
 
@@ -436,6 +488,22 @@ function render() {
   ensureAnswerWatch();
   renderRail();
   renderStage();
+  updateBadge();
+}
+
+/** App icon badge (installed app): how many people in your circles have a live Need nobody has picked up. */
+function updateBadge() {
+  if (!('setAppBadge' in navigator)) return;
+  const uid = store.me().uid;
+  const people = new Set();
+  for (const g of state.groups) {
+    for (const [author, s] of Object.entries(state.statuses[g.id] || {})) {
+      if (author === uid || !isLive(s) || s.kind !== 'need') continue;
+      if (reactionsFor([g.id], author).some((r) => r.got)) continue;
+      people.add(author);
+    }
+  }
+  (people.size ? navigator.setAppBadge(people.size) : navigator.clearAppBadge()).catch(() => {});
 }
 
 /* ------------------------------------------------------------------ */
@@ -520,6 +588,187 @@ async function renderNotifySection() {
   $('#notify-hint').textContent = hint;
 }
 
+function renderQuietSection() {
+  const sec = $('#quiet-section');
+  sec.hidden = store.mode !== 'firebase';
+  if (sec.hidden) return;
+  const me = store.me();
+  const q = me.quiet || { on: false, from: '22:00', to: '07:00', needs: true };
+  $('#quiet-on').checked = !!q.on;
+  $('#quiet-from').value = q.from;
+  $('#quiet-to').value = q.to;
+  $('#quiet-needs').checked = q.needs !== false;
+  $('#reminders-on').checked = me.reminders !== false;
+  $('#quiet-hint').textContent = q.on ? `Quiet from ${q.from} to ${q.to}${q.needs !== false ? ', except Needs' : ''}.` : '';
+}
+
+/* ---------- iPhone widget (Scriptable) ---------- */
+
+function renderWidgetSection() {
+  const sec = $('#widget-section');
+  sec.hidden = !store.widgetSupported;
+  if (sec.hidden) return;
+  const on = !!store.me().widgetKey;
+  $('#widget-state').innerHTML = on ? 'On<small>Your private widget link is active</small>' : 'Off<small>A Home Screen widget with everyone’s colours and statuses</small>';
+  $('#widget-reset').hidden = !on;
+  $('#widget-remove').hidden = !on;
+}
+
+async function copyWidgetScript(key) {
+  const url = `${store.widgetEndpoint()}?key=${encodeURIComponent(key)}`;
+  const res = await fetch('widget/self-status.js', { cache: 'no-cache' });
+  if (!res.ok) throw new Error('widget script missing');
+  const script = (await res.text()).replace('__WIDGET_URL__', url).replace('__APP_URL__', new URL('./', location.href).toString());
+  try {
+    await navigator.clipboard.writeText(script);
+    toast('Widget script copied — paste it into Scriptable');
+  } catch {
+    // Clipboard refused (some browsers): show it to copy by hand.
+    const box = document.createElement('textarea');
+    box.className = 'script-box';
+    box.readOnly = true;
+    box.value = script;
+    $('#widget-hint').replaceChildren('Copy everything below, then paste it into Scriptable:', box);
+    box.select();
+  }
+}
+
+/* ---------- Your month ---------- */
+
+const monthView = { month: null, data: {} };
+const shiftMonth = (m, delta) => {
+  const [y, mo] = m.split('-').map(Number);
+  const d = new Date(y, mo - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+async function openMonth(month) {
+  monthView.month = month;
+  const [y, m] = month.split('-').map(Number);
+  $('#month-title').textContent = new Date(y, m - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  $('#month-next').disabled = month >= dayKey().slice(0, 7);
+  $('#month-day').innerHTML = '';
+  if (!$('#month-dialog').open) $('#month-dialog').showModal();
+  $('#month-grid').innerHTML = '<p class="muted small">Loading…</p>';
+  try {
+    monthView.data = await store.getHistory(month);
+  } catch (err) {
+    console.error(err);
+    monthView.data = {};
+  }
+  if (monthView.month !== month) return;
+  renderMonth();
+}
+
+function renderMonth() {
+  const [y, m] = monthView.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const daysIn = new Date(y, m, 0).getDate();
+  const lead = (first.getDay() + 6) % 7; // Monday first
+  const today = dayKey();
+  const heads = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="mh">${d}</span>`).join('');
+  let cells = '<span class="mc blank"></span>'.repeat(lead);
+  const kinds = {};
+  let total = 0;
+  for (let d = 1; d <= daysIn; d++) {
+    const key = `${monthView.month}-${String(d).padStart(2, '0')}`;
+    const list = monthView.data[key] || [];
+    total += list.length;
+    list.forEach((x) => { kinds[x.k] = (kinds[x.k] || 0) + 1; });
+    const stripes = list.slice(-3).map((x) => `<i style="background:${safeColor(x.c)}"></i>`).join('');
+    cells += `<button type="button" class="mc ${list.length ? 'has' : ''} ${key === today ? 'today' : ''}" data-day="${key}" ${key > today ? 'disabled' : ''}>
+      <span class="mc-stripes">${stripes}</span><span class="mc-n">${d}</span></button>`;
+  }
+  $('#month-grid').innerHTML = heads + cells;
+  const top = Object.entries(kinds).sort((a, b) => b[1] - a[1])[0];
+  $('#month-summary').textContent = total
+    ? `${total} status${total === 1 ? '' : 'es'} this month${top ? ` · mostly ${KINDS[top[0]]?.label || top[0]}` : ''}.`
+    : 'Nothing posted this month yet.';
+}
+
+function showMonthDay(day) {
+  const list = monthView.data[day] || [];
+  const label = new Date(`${day}T12:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#month-day').innerHTML = `<p class="eyebrow">${esc(label)}</p>` + (list.length
+    ? `<ul>${list.map((x) => `<li><i style="background:${safeColor(x.c)}"></i><b>${esc(KINDS[x.k]?.label || '')}</b> ${esc(x.h || '')}<span class="muted">${new Date(x.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></li>`).join('')}</ul>`
+    : '<p class="muted small">No status that day.</p>');
+}
+
+/* ---------- Routines ---------- */
+
+const DAY_NAMES = [['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6], ['Sun', 0]];
+let routines = [];
+let routinesOff = null;
+
+function describeDays(days) {
+  const set = new Set(days);
+  if (set.size === 7) return 'Every day';
+  if (set.size === 5 && [1, 2, 3, 4, 5].every((d) => set.has(d))) return 'Weekdays';
+  if (set.size === 2 && set.has(0) && set.has(6)) return 'Weekends';
+  return DAY_NAMES.filter(([, n]) => set.has(n)).map(([l]) => l).join(', ');
+}
+
+function renderRoutines() {
+  const names = (ids) => ids.map((id) => state.groups.find((g) => g.id === id)).filter(Boolean).map((g) => circleTitle(g)).join(', ') || '<i>no circles</i>';
+  $('#routine-list').innerHTML = routines.length
+    ? routines.map((r) => `
+      <li style="--c:${safeColor(r.color)}">
+        <span class="r-sw"></span>
+        <span class="r-text"><b>${esc(KINDS[r.kind]?.label || r.kind)}${r.headline ? ` — ${esc(r.headline)}` : ''}</b>
+          <small>${describeDays(r.days)} · ${esc(r.start)}–${esc(r.end)} · ${names(r.groups)}</small></span>
+        <button type="button" class="cd-remove" data-routine-remove="${esc(r.id)}" aria-label="Remove routine">×</button>
+      </li>`).join('')
+    : '<li class="muted small">No routines yet.</li>';
+}
+
+function openRoutines() {
+  if (!store.routinesSupported) { toast('Routines need sync mode (Firebase)'); return; }
+  if (!state.groups.length) { toast('Make or join a circle first'); return; }
+  const f = $('#routine-form');
+  f.reset();
+  $('#routine-error').textContent = '';
+  $('#routine-kind').innerHTML = Object.entries(KINDS).map(([id, k], i) => `
+    <label><input type="radio" name="rkind" value="${id}" ${i === 2 ? 'checked' : ''}><span>${k.label}</span></label>`).join('');
+  $('#routine-colors').innerHTML = Object.entries(SWATCHES).map(([name, hex]) => `
+    <label title="${name}"><input type="radio" name="rcolor" value="${hex}" ${hex === SWATCHES.slate ? 'checked' : ''}><span class="sw" style="--c:${hex}"></span></label>`).join('');
+  $('#routine-days').innerHTML = DAY_NAMES.map(([l, n]) => `
+    <label><input type="checkbox" name="rday" value="${n}" ${n >= 1 && n <= 5 ? 'checked' : ''}><span>${l}</span></label>`).join('');
+  $('#routine-groups').innerHTML = state.groups.map((g) => `
+    <label><input type="checkbox" name="rgroup" value="${esc(g.id)}" checked> ${circleTitle(g)}</label>`).join('');
+  $('#routine-kind').onchange = (e) => {
+    const r = $(`#routine-colors input[value="${SWATCHES[KINDS[e.target.value].color]}"]`);
+    if (r) r.checked = true;
+    $('#routine-headline').placeholder = KINDS[e.target.value].placeholder;
+  };
+  if (!routinesOff) routinesOff = store.watchRoutines((list) => { routines = list; renderRoutines(); });
+  renderRoutines();
+  $('#routines-dialog').showModal();
+}
+
+async function onAddRoutine(e) {
+  e.preventDefault();
+  const f = e.target;
+  const err = $('#routine-error');
+  err.textContent = '';
+  const kind = f.querySelector('input[name="rkind"]:checked')?.value;
+  const color = f.querySelector('input[name="rcolor"]:checked')?.value || SWATCHES[KINDS[kind].color];
+  const days = [...f.querySelectorAll('input[name="rday"]:checked')].map((i) => Number(i.value));
+  const groups = [...f.querySelectorAll('input[name="rgroup"]:checked')].map((i) => i.value);
+  const start = $('#routine-start').value;
+  const end = $('#routine-end').value;
+  if (!days.length) { err.textContent = 'Pick at least one day.'; return; }
+  if (!start || !end || start === end) { err.textContent = 'Choose a start and an end time.'; return; }
+  if (!groups.length) { err.textContent = 'Choose at least one circle.'; return; }
+  try {
+    await store.addRoutine({ kind, color, headline: $('#routine-headline').value.trim().slice(0, 60), days, start, end, groups });
+    toast(`Routine added — ${describeDays(days).toLowerCase()} at ${start}`);
+    f.querySelector('#routine-headline').value = '';
+  } catch (ex) {
+    console.error(ex);
+    err.textContent = ex.message || 'Couldn’t save that.';
+  }
+}
+
 let foregroundHooked = false;
 function hookForegroundMessages() {
   if (foregroundHooked || !store.pushEnabled()) return;
@@ -554,7 +803,7 @@ function syncWatchers() {
   }
   for (const id of ids) {
     if (state.unwatchers.has(id)) continue;
-    const ex = (state.extras[id] ||= { nudges: [], countdowns: [], days: {} });
+    const ex = (state.extras[id] ||= { nudges: [], countdowns: [], days: {}, reactions: [] });
     state.unwatchers.set(id, [
       store.watchStatuses(id, (byUser) => {
         state.statuses[id] = byUser;
@@ -574,6 +823,11 @@ function syncWatchers() {
         ex.days = days;
         if (id === state.selected) renderStage();
       }),
+      store.watchReactions(id, (list) => {
+        ex.reactions = list;
+        noticeReactions(id, list);
+        render();
+      }),
     ]);
   }
 }
@@ -588,11 +842,12 @@ async function noticeNudges(groupId, list) {
   const fresh = list.filter((n) => !prev.has(n.id) && n.from !== uid && (n.to === uid || n.to === 'all') && Date.now() - n.at < 10 * 60e3);
   for (const n of fresh) {
     const g = state.groups.find((x) => x.id === groupId);
-    const title = `${n.fromName || 'Someone'} is thinking of you`;
-    if (document.visibilityState === 'visible') { toast(`♥ ${title}`); continue; }
+    const safe = n.type === 'safe';
+    const title = safe ? `${n.fromName || 'Someone'} got home safe` : `${n.fromName || 'Someone'} is thinking of you`;
+    if (document.visibilityState === 'visible') { toast(`${safe ? '🏠' : '♥'} ${title}`); continue; }
     if (!store.pushEnabled() || store.notifyPref() === 'off') continue;
     const opts = {
-      body: g && g.kind !== 'direct' ? g.name : '♥', tag: `nudge-${n.from}`, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
+      body: g && g.kind !== 'direct' ? g.name : (safe ? '🏠' : '♥'), tag: `${safe ? 'safe' : 'nudge'}-${n.from}`, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
       data: { url: new URL(`?circle=${encodeURIComponent(groupId)}`, location.href).toString() },
     };
     try {
@@ -602,11 +857,29 @@ async function noticeNudges(groupId, list) {
   }
 }
 
+/** Someone reacted to my status, or said they've got my Need: a toast while the app is open. */
+const seenReactions = new Map(); // groupId -> Map(id -> emoji|got)
+function noticeReactions(groupId, list) {
+  const uid = store.me().uid;
+  const sig = (r) => `${r.emoji || ''}|${r.got}`;
+  const prev = seenReactions.get(groupId);
+  seenReactions.set(groupId, new Map(list.map((r) => [r.id || `${r.author}_${r.reactor}`, sig(r)])));
+  if (!prev || document.visibilityState !== 'visible') return;
+  for (const r of list) {
+    const id = r.id || `${r.author}_${r.reactor}`;
+    if (r.author !== uid || prev.get(id) === sig(r)) continue;
+    const before = prev.get(id) || '|false';
+    if (r.got && !before.endsWith('|true')) toast(`🙋 ${r.name} has got it`);
+    else if (r.emoji && !before.startsWith(r.emoji)) toast(`${r.emoji} ${r.name} reacted to your status`);
+  }
+}
+
 function startApp() {
   $('#onboard').hidden = true;
   $('#shell').hidden = false;
   $('#me-button').hidden = false;
   $('#me-button').textContent = store.me().name;
+  $('#open-routines').hidden = !store.routinesSupported;
 
   store.watchGroups((groups) => {
     state.groups = groups;
@@ -838,7 +1111,7 @@ async function carryStatusInto(groupId) {
   const s = myStatus();
   if (!isLive(s)) return;
   const { uid, name, setAt, ...status } = s;
-  await store.publishStatus([groupId], status).catch((e) => console.error(e));
+  await store.publishStatus([groupId], status, { history: false }).catch((e) => console.error(e));
 }
 
 let creatingKind = 'group';
@@ -947,6 +1220,29 @@ function wire() {
       return;
     }
 
+    if (t.dataset.act === 'react' || t.dataset.act === 'got') {
+      const gid = state.selected;
+      const author = t.dataset.author;
+      const s = state.statuses[gid]?.[author];
+      if (!isLive(s)) return;
+      const mine = reactionsFor([gid], author).find((r) => r.reactor === store.me().uid);
+      const next = { emoji: mine?.emoji || null, got: !!mine?.got };
+      if (t.dataset.act === 'react') next.emoji = mine?.emoji === t.dataset.emoji ? null : t.dataset.emoji;
+      else next.got = !next.got;
+      t.disabled = true;
+      try {
+        await store.react(gid, author, s.setAt, next);
+        checkIn([gid]);
+        if (t.dataset.act === 'got' && next.got) toast(`Told ${s.name || 'them'} you’ve got it`);
+      } catch (err) {
+        console.error(err);
+        toast('Couldn’t send that');
+      } finally {
+        t.disabled = false;
+      }
+      return;
+    }
+
     if (t.dataset.act === 'answer') {
       const day = dayKey();
       $('#question-text').textContent = questionFor(state.selected, day);
@@ -988,6 +1284,23 @@ function wire() {
   });
 
   $('#set-status').addEventListener('click', openComposer);
+
+  $('#home-safe').addEventListener('click', async () => {
+    const ids = state.groups.map((g) => g.id);
+    if (!ids.length) { toast('Make or join a circle first'); return; }
+    const btn = $('#home-safe');
+    btn.disabled = true;
+    try {
+      await store.sendHomeSafe(ids);
+      checkIn(ids);
+      toast(`🏠 Told ${ids.length === 1 ? 'your circle' : `all ${ids.length} circles`} you’re home safe`);
+    } catch (err) {
+      console.error(err);
+      toast('Couldn’t send that');
+    } finally {
+      setTimeout(() => { btn.disabled = false; }, 30_000);
+    }
+  });
 
   $('#question-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1076,6 +1389,8 @@ function wire() {
       $('#link-google').hidden = !me.guest;
     }
     renderNotifySection();
+    renderQuietSection();
+    renderWidgetSection();
     const theme = document.documentElement.dataset.theme || 'cozy';
     document.querySelectorAll('#theme-picker input').forEach((i) => { i.checked = i.value === theme; });
     $('#profile-explain').textContent = store.mode === 'local'
@@ -1114,6 +1429,59 @@ function wire() {
       $('#profile-error').textContent = 'Couldn’t save that preference.';
     }
   });
+
+  const saveQuiet = async () => {
+    const quiet = { on: $('#quiet-on').checked, from: $('#quiet-from').value || '22:00', to: $('#quiet-to').value || '07:00', needs: $('#quiet-needs').checked };
+    try {
+      await store.setPrefs({ quiet, reminders: $('#reminders-on').checked });
+      $('#quiet-hint').textContent = quiet.on ? `Quiet from ${quiet.from} to ${quiet.to}${quiet.needs ? ', except Needs' : ''}.` : '';
+    } catch (err) {
+      console.error(err);
+      $('#quiet-hint').textContent = 'Couldn’t save that.';
+    }
+  };
+  ['#quiet-on', '#quiet-from', '#quiet-to', '#quiet-needs', '#reminders-on'].forEach((sel) => $(sel).addEventListener('change', saveQuiet));
+
+  $('#widget-copy').addEventListener('click', async () => {
+    const btn = $('#widget-copy');
+    btn.disabled = true;
+    try {
+      const key = store.me().widgetKey || await store.resetWidgetKey();
+      await copyWidgetScript(key);
+    } catch (err) {
+      console.error(err);
+      $('#widget-hint').textContent = 'Couldn’t set up the widget. Try again.';
+    } finally {
+      btn.disabled = false;
+      renderWidgetSection();
+    }
+  });
+  $('#widget-reset').addEventListener('click', async () => {
+    if (!confirm('Make a new private link? Widgets using the old script stop updating until you paste the new one.')) return;
+    try { await copyWidgetScript(await store.resetWidgetKey()); } catch (err) { console.error(err); toast('Couldn’t do that'); }
+    renderWidgetSection();
+  });
+  $('#widget-remove').addEventListener('click', async () => {
+    if (!confirm('Turn off the widget? It will stop showing statuses.')) return;
+    try { await store.removeWidgetKey(); toast('Widget turned off'); } catch (err) { console.error(err); toast('Couldn’t do that'); }
+    renderWidgetSection();
+  });
+
+  $('#open-month').addEventListener('click', () => openMonth(dayKey().slice(0, 7)));
+  $('#month-prev').addEventListener('click', () => openMonth(shiftMonth(monthView.month, -1)));
+  $('#month-next').addEventListener('click', () => openMonth(shiftMonth(monthView.month, 1)));
+  $('#month-grid').addEventListener('click', (e) => {
+    const cell = e.target.closest('[data-day]');
+    if (cell) showMonthDay(cell.dataset.day);
+  });
+
+  $('#open-routines').addEventListener('click', openRoutines);
+  $('#routine-list').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-routine-remove]');
+    if (!b || !confirm('Remove this routine?')) return;
+    await store.removeRoutine(b.dataset.routineRemove).catch((err) => { console.error(err); toast('Couldn’t remove that'); });
+  });
+  $('#routine-form').addEventListener('submit', onAddRoutine);
 
   $('#notify-toggle').addEventListener('click', async () => {
     const btn = $('#notify-toggle');

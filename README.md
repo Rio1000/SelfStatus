@@ -15,6 +15,16 @@ Inside every circle, group or one-on-one:
 - **Today's question.** One shared question a day per circle. Other people's answers stay hidden until you've answered yourself, and the rules enforce this, not just the UI.
 - **Countdowns.** Trips, birthdays, the end of a detox. Mark them *every year* for anniversaries.
 - **Days together.** One-on-ones count the days since a date you choose (defaults to when the circle was made).
+- **Reactions and "I've got it".** React to someone's status with ♥ 👀 💪 🫂 😂. On a *Need*, **I've got it** tells everyone someone is handling it, and pushes the person who asked.
+
+Just for you:
+
+- **Home safe.** One tap tells all your circles you got home. No location is shared.
+- **Your month.** A private calendar of your own statuses, one coloured square per day.
+- **Routines.** Statuses that post themselves, like *Focus* weekdays 9–12 or *Detox* Sunday mornings. They never cover a status you posted by hand. *(Firebase mode only.)*
+- **Quiet hours and an evening reminder.** No pushes overnight (optionally still letting *Needs* through), and one push at 8pm if you haven't checked in to a circle that day. *(Firebase mode only.)*
+- **App badge.** The Home Screen icon shows how many people need something that nobody has said they've got.
+- **iPhone widget.** A Home Screen and Lock Screen widget through the free [Scriptable](https://scriptable.app) app. See [iPhone widget](#iphone-widget).
 
 Two looks: **Cozy** (the default, warm and rounded) and **Paper** (ink and hairlines). Switch under your name → *Look*; it's remembered per device.
 
@@ -98,14 +108,24 @@ Open your name (top right) → **Notifications**. Choose **Every status**, **Onl
 
 | | Needs | When it arrives |
 | --- | --- | --- |
-| **Push** (Firebase Cloud Messaging and the `notifyOnStatus` / `notifyOnNudge` Cloud Functions) | **Blaze plan**, plus deploying the function | Any time, even with the app closed |
+| **Push** (Firebase Cloud Messaging and the Cloud Functions) | **Blaze plan**, plus deploying the functions | Any time, even with the app closed |
 | **In-browser** (no server) | Nothing extra; also works in local mode | While Self/Status is open in a background tab |
 
 Both use the same tag per person, so one status never shows twice on the same device. *Thinking of you* taps follow the same setting: people on *Only needs* or *Nothing* don't get them pushed. Clicking a notification opens that circle.
 
 ### Turning on real push
 
-> **Status (Dec 2026):** `selfstatus-bddf1` is on Blaze and both functions are deployed (us-central1), with a 1-day image cleanup policy. Both are capped at 2 instances each (`setGlobalOptions` in `functions/index.js`) to keep the bill bounded.
+> **Status (Dec 2026):** `selfstatus-bddf1` is on Blaze and all five functions are deployed (us-central1), with a 1-day image cleanup policy. Each is capped at 2 instances (`setGlobalOptions` in `functions/index.js`) to keep the bill bounded.
+>
+> | Function | Does |
+> | --- | --- |
+> | `notifyOnStatus` | Pushes a new status to the rest of the circle |
+> | `notifyOnNudge` | Pushes *Thinking of you* and *Home safe* |
+> | `notifyOnReaction` | Pushes a reaction or *I've got it* to the status owner |
+> | `tick` | Every 15 minutes: posts due routines, sends the 8pm check-in reminder |
+> | `widget` | The read-only JSON the iPhone widget loads |
+>
+> Every push respects the person's *Every status / Only needs / Nothing* choice and their quiet hours, in their own time zone.
 
 1. **Upgrade to Blaze.** In the console, open *Usage and billing → Modify plan*. Cloud Functions require it. At this scale it stays within the free allowance, but a card is required. Setting a budget alert is a good idea.
 2. **Deploy the function:**
@@ -123,7 +143,20 @@ Both use the same tag per person, so one status never shows twice on the same de
 
 **iPhone and iPad:** web push only works once the app is installed. Open the site in Safari, tap **Share → Add to Home Screen**, open Self/Status from the Home Screen, then turn notifications on. iOS 16.4 or later is required.
 
-Function code is in `functions/index.js`. The wording and rules live in `functions/notify.js`, which has unit tests (`cd functions && npm test`).
+Function code is in `functions/index.js`. The wording, quiet hours, routine timing and widget payload live in `functions/notify.js`, which has unit tests (`cd functions && npm test`).
+
+## iPhone widget
+
+iOS only allows real widgets from App Store apps, so Self/Status uses the free **Scriptable** app to draw one.
+
+1. Install **Scriptable** from the App Store.
+2. In Self/Status, open your name → **iPhone widget** → **Copy widget script**.
+3. In Scriptable, tap **+**, paste, and name the script *Self/Status*.
+4. On the Home Screen, long-press → **+** → **Scriptable** → add a widget. Long-press it → **Edit Widget** → *Script*: Self/Status.
+
+Small, medium and large Home Screen sizes work, as do the Lock Screen circle (number of open needs) and line widgets. iOS refreshes widgets every 10–15 minutes or so; tapping one opens the app. Offline, it shows the last copy marked *offline*.
+
+The script holds a private link. Anyone with it can read your circles' statuses, so don't share it. **New private link** in the app turns the old one off, and **Turn off** removes it. The script lives in `widget/self-status.js`; the app fills in your link when you copy it.
 
 ## Files
 
@@ -140,17 +173,22 @@ Function code is in `functions/index.js`. The wording and rules live in `functio
 | `.firebaserc` | Selects the `selfstatus-bddf1` project for the CLI |
 | `firebase-messaging-sw.js` | Service worker that receives push messages |
 | `manifest.webmanifest`, `icons/` | Installable app (needed for iPhone push) |
-| `functions/` | Cloud Functions that send push notifications |
+| `functions/` | Cloud Functions: push, the 15-minute tick, the widget endpoint |
+| `widget/self-status.js` | The Scriptable widget script (template) |
 | `firestore.rules` | Security rules |
 
 ## Data model and security
 
 ```
-users/{uid}                      name, notify ('all'|'needs'|'off')
+users/{uid}                      name, notify ('all'|'needs'|'off'), tz, quiet{on,from,to,needs}, reminders, widgetKey
 users/{uid}/tokens/{fcmToken}    createdAt, ua
+users/{uid}/routines/{id}        kind, color, headline, days[0-6], start, end, groups[], tz, lastRun
+users/{uid}/history/{YYYY-MM}    {YYYY-MM-DD: [{c, k, h, t}]} for "Your month"
+widgetKeys/{key}                 uid, createdAt (the widget's private link)
 groups/{groupId}                 name, kind ('group'|'direct'), members[], memberNames{uid:name}, createdBy, createdAt
 groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image, note, until, setAt, uid, name
-groups/{groupId}/nudges/{id}     from, fromName, to ('all'|uid), at
+groups/{groupId}/nudges/{id}     from, fromName, to ('all'|uid), type? ('safe'), at
+groups/{groupId}/reactions/{author_reactor}  author, reactor, name, emoji, got, for (status setAt), at
 groups/{groupId}/countdowns/{id} title, date, yearly, createdBy, createdAt
 groups/{groupId}/days/{YYYY-MM-DD}             {uid: true} for each person who checked in
 groups/{groupId}/questions/{day}/answers/{uid} uid, name, text, at
@@ -159,7 +197,9 @@ groups/{groupId}/questions/{day}/answers/{uid} uid, name, text, at
 - The random group id is the invite code. A signed-in user can read a group by id, but listing only returns your own groups.
 - You can only add or remove **yourself** from a group. One-on-ones cap at two people.
 - Statuses are readable only by members of that circle, and writable only by their owner.
-- `users/{uid}` (your display name) is readable and writable only by you.
+- `users/{uid}` and everything under it (settings, devices, routines, history) is readable and writable only by you.
+- A widget key can be created only for yourself, and nobody can list keys. Only the `widget` function reads them.
+- A reaction can only be made by you, on someone else's status, under the id `author_you`.
 - Nudges, countdowns and check-ins are readable and writable only by members, and nobody can write on someone else's behalf. You can only mark *yourself* as checked in.
 - An answer to the daily question is readable by other members only after they've saved their own answer for that day.
 
@@ -170,3 +210,5 @@ groups/{groupId}/questions/{day}/answers/{uid} uid, name, text, at
 - Expired statuses are hidden by the app but not deleted from Firestore until you post or clear again.
 - Push needs the Blaze plan. Without it, notifications only appear while the app is open in a background tab.
 - The daily question and the streak use each person's local date, so people in very different time zones can briefly see different days around midnight.
+- Routines start within 15 minutes of their start time (the tick runs every 15 minutes).
+- Routines, quiet hours, the reminder and the widget need Firebase mode and the deployed functions.

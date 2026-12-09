@@ -19,6 +19,14 @@ try {
   console.error('[sw] Firebase messaging not started', e);
 }
 
+// A push arrived while the app is closed: put a dot on the app icon (installed
+// app only). The app sets the exact count, or clears it, when it next opens.
+self.addEventListener('push', (event) => {
+  if (self.navigator && 'setAppBadge' in self.navigator) {
+    event.waitUntil(self.navigator.setAppBadge().catch(() => {}));
+  }
+});
+
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 

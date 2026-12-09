@@ -517,3 +517,66 @@ input[type="date"] { width: 100%; border: 0; border-bottom: 1px solid var(--ink)
 .theme-picker .tp.cozy i { background: radial-gradient(circle at 30% 30%, #f6d88a 0 30%, transparent 31%), #f4b8a2; border-radius: 50%; }
 .theme-picker .tp.paper i { background: linear-gradient(#1d1b18 0 55%, #efebe2 55%); }
 .theme-picker input:checked + .tp { background: var(--ink); color: var(--paper); }
+
+/* ---------- quick actions (rail) ---------- */
+.quick-actions { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 14px; }
+.quick {
+  background: none; border: 0; padding: 4px 0; cursor: pointer; color: var(--ink-2);
+  font: 500 11px/1.2 var(--mono); letter-spacing: .08em; text-transform: uppercase;
+  border-bottom: 1px solid transparent;
+}
+.quick:hover:not(:disabled) { color: var(--ink); border-bottom-color: var(--ink); }
+.quick:disabled { opacity: .45; cursor: default; }
+
+/* ---------- reactions ---------- */
+.reacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.react, .got {
+  border: 1px solid var(--rule); background: transparent; cursor: pointer;
+  font: 400 15px/1 var(--sans); padding: 6px 9px; color: var(--ink);
+}
+.react small { font: 500 10px/1 var(--mono); margin-left: 4px; color: var(--ink-2); }
+.react.on, .got.on { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.react.on small { color: var(--paper); }
+.got { font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 8px 10px; }
+.react:hover, .got:hover { border-color: var(--ink); }
+.got-line { margin: 10px 0 0; font: 500 12px/1.4 var(--mono); color: var(--accent); }
+.react-summary { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font: 400 13px/1.4 var(--sans); color: var(--ink-2); }
+.last-nudge.safe { color: var(--ink); }
+
+/* ---------- settings bits ---------- */
+.time-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; }
+.time-row input[type=time] { font: 400 16px/1 var(--mono); padding: 8px 10px; border: 1px solid var(--rule); background: transparent; color: var(--ink); }
+.steps { margin: 8px 0 14px; padding-left: 20px; font: 400 14px/1.5 var(--sans); color: var(--ink-2); }
+.steps li { margin-bottom: 6px; }
+.script-box { display: block; width: 100%; height: 140px; margin-top: 8px; font: 400 11px/1.4 var(--mono); }
+h3.sub { margin: 26px 0 4px; font: 400 24px/1.1 var(--serif); }
+
+/* ---------- your month ---------- */
+.month-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 14px; }
+.month-nav .link { font-size: 18px; }
+.month-nav .link:disabled { opacity: .3; }
+.month-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.mh { text-align: center; font: 500 10px/1 var(--mono); color: var(--ink-3); padding-bottom: 4px; }
+.mc {
+  position: relative; aspect-ratio: 1; border: 1px solid var(--rule); background: transparent;
+  padding: 0; cursor: pointer; overflow: hidden; display: block;
+}
+.mc.blank { border: 0; }
+.mc:disabled { cursor: default; opacity: .45; }
+.mc-stripes { position: absolute; inset: 0; display: flex; }
+.mc-stripes i { flex: 1; }
+.mc-n { position: absolute; left: 4px; top: 3px; font: 500 10px/1 var(--mono); color: var(--ink-2); mix-blend-mode: normal; }
+.mc.has .mc-n { color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, .5); }
+.mc.today { outline: 2px solid var(--accent); outline-offset: 1px; }
+.month-day { margin-top: 14px; }
+.month-day ul { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.month-day li { display: flex; align-items: center; gap: 8px; font: 400 14px/1.3 var(--sans); }
+.month-day li i { width: 14px; height: 14px; flex: none; }
+.month-day li .muted { margin-left: auto; font-size: 12px; }
+
+/* ---------- routines ---------- */
+.routine-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+.routine-list li { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+.r-sw { width: 18px; height: 18px; background: var(--c); }
+.r-text b { display: block; font: 400 16px/1.2 var(--sans); }
+.r-text small { font: 400 12px/1.4 var(--mono); color: var(--ink-2); }

@@ -20,6 +20,8 @@ function write(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
+const LOCAL_PREFS = () => ({ quiet: { on: false, from: '22:00', to: '07:00', needs: true }, reminders: true, widgetKey: null });
+
 export function createLocalStore() {
   const listeners = new Set();
   let me = null;
@@ -51,7 +53,7 @@ export function createLocalStore() {
     async init() {
       const uid = sessionStorage.getItem(SESSION_KEY);
       const profiles = read(PROFILES_KEY, {});
-      if (uid && profiles[uid]) me = { uid, name: profiles[uid].name };
+      if (uid && profiles[uid]) me = { uid, name: profiles[uid].name, ...LOCAL_PREFS() };
       return me;
     },
 
@@ -63,14 +65,14 @@ export function createLocalStore() {
       const profiles = read(PROFILES_KEY, {});
       if (!profiles[uid]) throw new Error('Unknown profile');
       sessionStorage.setItem(SESSION_KEY, uid);
-      me = { uid, name: profiles[uid].name };
+      me = { uid, name: profiles[uid].name, ...LOCAL_PREFS() };
       return me;
     },
 
     async setName(name) {
       const profiles = read(PROFILES_KEY, {});
       if (!me) {
-        me = { uid: 'u_' + rid(12), name };
+        me = { uid: 'u_' + rid(12), name, ...LOCAL_PREFS() };
         sessionStorage.setItem(SESSION_KEY, me.uid);
       }
       me.name = name;
@@ -162,12 +164,52 @@ export function createLocalStore() {
       save(d);
     },
 
-    async publishStatus(groupIds, status) {
+    async publishStatus(groupIds, status, { history = true } = {}) {
       const d = data();
       const doc = { ...status, uid: me.uid, name: me.name, setAt: Date.now() };
       for (const gid of groupIds) {
         if (!d.groups[gid]?.members.includes(me.uid)) continue;
         (d.statuses[gid] ||= {})[me.uid] = doc;
+      }
+      if (history) {
+        const n = new Date();
+        const day = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+        const month = (((d.history ||= {})[me.uid] ||= {})[day.slice(0, 7)] ||= {});
+        (month[day] ||= []).push({ c: status.color, k: status.kind, h: status.headline || '', t: Date.now() });
+      }
+      save(d);
+    },
+
+    async getHistory(month) {
+      return { ...(data().history?.[me.uid]?.[month] || {}) };
+    },
+
+    // Quiet hours, reminders, routines and the widget run on the server: sync mode only.
+    async setPrefs(prefs) { Object.assign(me, prefs); },
+    routinesSupported: false,
+    watchRoutines(cb) { cb([]); return () => {}; },
+    async addRoutine() { throw new Error('Routines need sync mode.'); },
+    async removeRoutine() {},
+    widgetSupported: false,
+
+    watchReactions(groupId, cb) {
+      return subscribe(() => cb(Object.values(data().reactions?.[groupId] || {})));
+    },
+
+    async react(groupId, author, forSetAt, { emoji = null, got = false }) {
+      const d = data();
+      const all = ((d.reactions ||= {})[groupId] ||= {});
+      const id = `${author}_${me.uid}`;
+      if (!emoji && !got) delete all[id];
+      else all[id] = { id, author, reactor: me.uid, name: me.name, emoji, got, for: forSetAt, at: Date.now() };
+      save(d);
+    },
+
+    async sendHomeSafe(groupIds) {
+      const d = data();
+      for (const gid of groupIds) {
+        ((d.nudges ||= {})[gid] ||= []).unshift({ id: rid(8), from: me.uid, fromName: me.name, to: 'all', type: 'safe', at: Date.now() });
+        d.nudges[gid] = d.nudges[gid].slice(0, 20);
       }
       save(d);
     },

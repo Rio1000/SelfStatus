@@ -90,6 +90,17 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
   const firstName = (s) => (s || '').trim().split(/\s+/)[0].slice(0, 32);
 
   /** Build `me` from the signed-in user and their users/{uid} profile. */
+  const localTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
+  const monthOf = (day) => day.slice(0, 7);
+  const today = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const randomKey = () => {
+    const b = crypto.getRandomValues(new Uint8Array(24));
+    return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+
   async function loadMe(user) {
     const snap = await getDoc(doc(db, 'users', user.uid));
     let name = snap.exists() ? snap.data().name : null;
@@ -97,8 +108,21 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
       name = firstName(user.displayName);
       await setDoc(doc(db, 'users', user.uid), { name }, { merge: true });
     }
-    const notify = (snap.exists() && snap.data().notify) || 'all';
-    me = { uid: user.uid, name: name || null, email: user.email || null, guest: user.isAnonymous, notify };
+    const d = snap.exists() ? snap.data() : {};
+    me = {
+      uid: user.uid, name: name || null, email: user.email || null, guest: user.isAnonymous,
+      notify: d.notify || 'all',
+      quiet: d.quiet || { on: false, from: '22:00', to: '07:00', needs: true },
+      reminders: d.reminders !== false,
+      widgetKey: d.widgetKey || null,
+      tz: d.tz || null,
+    };
+    // Quiet hours, reminders and routines run on the server, which needs your time zone.
+    const tz = localTimeZone();
+    if (name && tz && d.tz !== tz) {
+      me.tz = tz;
+      setDoc(doc(db, 'users', user.uid), { tz }, { merge: true }).catch((e) => console.warn('tz', e));
+    }
     return me;
   }
 
@@ -317,7 +341,7 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
       });
     },
 
-    async publishStatus(groupIds, status) {
+    async publishStatus(groupIds, status, { history = true } = {}) {
       const batch = writeBatch(db);
       for (const gid of groupIds) {
         batch.set(doc(db, 'groups', gid, 'statuses', me.uid), {
@@ -327,7 +351,94 @@ export async function createFirebaseStore(config, { vapidKey = null } = {}) {
           setAt: serverTimestamp(),
         });
       }
+      if (history) {
+        const day = today();
+        batch.set(doc(db, 'users', me.uid, 'history', monthOf(day)), {
+          [day]: arrayUnion({ c: status.color, k: status.kind, h: status.headline || '', t: Date.now() }),
+        }, { merge: true });
+      }
       await batch.commit();
+    },
+
+    /** "Your month": { 'YYYY-MM-DD': [{ c, k, h, t }] } for one month. */
+    async getHistory(month) {
+      const snap = await getDoc(doc(db, 'users', me.uid, 'history', month));
+      return snap.exists() ? snap.data() : {};
+    },
+
+    // ---- settings that the server acts on ----
+
+    async setPrefs(prefs) {
+      Object.assign(me, prefs);
+      await setDoc(doc(db, 'users', me.uid), { ...prefs, tz: localTimeZone() || me.tz || 'UTC' }, { merge: true });
+    },
+
+    watchRoutines(cb) {
+      return onSnapshot(collection(db, 'users', me.uid, 'routines'), (snap) => {
+        cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      }, (err) => console.error('routines listener', err));
+    },
+
+    async addRoutine(r) {
+      await addDoc(collection(db, 'users', me.uid, 'routines'), { ...r, tz: localTimeZone() || 'UTC' });
+    },
+
+    async removeRoutine(id) {
+      await deleteDoc(doc(db, 'users', me.uid, 'routines', id));
+    },
+
+    routinesSupported: true,
+
+    // ---- reactions ----
+
+    watchReactions(groupId, cb) {
+      return listenRetrying(collection(db, 'groups', groupId, 'reactions'), (snap) => {
+        cb(snap.docs.map((d) => ({ id: d.id, ...d.data(), at: toMillis(d.data().at) || Date.now() })));
+      }, 'reactions listener');
+    },
+
+    async react(groupId, author, forSetAt, { emoji = null, got = false }) {
+      const ref = doc(db, 'groups', groupId, 'reactions', `${author}_${me.uid}`);
+      if (!emoji && !got) { await deleteDoc(ref); return; }
+      await setDoc(ref, { author, reactor: me.uid, name: me.name, emoji, got, for: forSetAt, at: serverTimestamp() });
+    },
+
+    // ---- home safe ----
+
+    async sendHomeSafe(groupIds) {
+      const batch = writeBatch(db);
+      for (const gid of groupIds) {
+        batch.set(doc(collection(db, 'groups', gid, 'nudges')), { from: me.uid, fromName: me.name, to: 'all', type: 'safe', at: serverTimestamp() });
+      }
+      await batch.commit();
+    },
+
+    // ---- iPhone widget (Scriptable) ----
+
+    widgetSupported: true,
+    widgetEndpoint() {
+      return emulated
+        ? `http://127.0.0.1:5001/${config.projectId}/us-central1/widget`
+        : `https://us-central1-${config.projectId}.cloudfunctions.net/widget`;
+    },
+
+    /** Make (or replace) this account's widget key; returns the full widget URL. */
+    async resetWidgetKey() {
+      const old = me.widgetKey;
+      const key = randomKey();
+      await setDoc(doc(db, 'widgetKeys', key), { uid: me.uid, createdAt: serverTimestamp() });
+      await setDoc(doc(db, 'users', me.uid), { widgetKey: key }, { merge: true });
+      if (old) await deleteDoc(doc(db, 'widgetKeys', old)).catch(() => {});
+      me.widgetKey = key;
+      return key;
+    },
+
+    async removeWidgetKey() {
+      const old = me.widgetKey;
+      if (!old) return;
+      await setDoc(doc(db, 'users', me.uid), { widgetKey: null }, { merge: true });
+      await deleteDoc(doc(db, 'widgetKeys', old)).catch(() => {});
+      me.widgetKey = null;
     },
 
     // ---- cozy features ----
