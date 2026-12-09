@@ -649,12 +649,44 @@ function wire() {
   });
 
   $('#me-button').addEventListener('click', () => {
-    $('#profile-name').value = store.me().name;
+    const me = store.me();
+    $('#profile-name').value = me.name;
+    $('#profile-error').textContent = '';
+    const account = store.canSignIn;
+    $('#profile-account').hidden = !account;
+    if (account) {
+      $('#profile-who').innerHTML = me.guest
+        ? 'Guest<small>This browser only — link Google to keep it everywhere</small>'
+        : `${esc(me.email || 'Google account')}<small>Signed in with Google</small>`;
+      $('#link-google').hidden = !me.guest;
+    }
     $('#profile-explain').textContent = store.mode === 'local'
       ? 'Local mode: this tab is one person. Open another tab to be someone else.'
-      : 'Your sign-in lives in this browser. Clearing site data starts you fresh.';
+      : 'Your name is shown to everyone in your circles.';
     $('#profile').showModal();
   });
+
+  $('#link-google').addEventListener('click', async () => {
+    $('#profile-error').textContent = '';
+    try {
+      const me = await store.linkGoogle();
+      $('#profile-who').innerHTML = `${esc(me.email || 'Google account')}<small>Signed in with Google</small>`;
+      $('#link-google').hidden = true;
+      toast('Google account linked');
+    } catch (e) {
+      console.error(e);
+      const msg = store.authError(e);
+      if (msg) $('#profile-error').textContent = msg;
+    }
+  });
+
+  $('#sign-out').addEventListener('click', async () => {
+    const me = store.me();
+    if (me.guest && !confirm('Sign out of this guest account? Guest accounts can’t be signed back into — link Google first if you want to keep it.')) return;
+    await store.signOut();
+    location.replace(location.pathname);
+  });
+
   $('#profile-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('#profile-name').value.trim();
@@ -669,6 +701,36 @@ function wire() {
   document.querySelectorAll('dialog').forEach((d) => d.addEventListener('click', (e) => {
     if (e.target === d) d.close();
   }));
+}
+
+function showSignIn() {
+  const section = $('#signin');
+  section.hidden = false;
+  if (new URLSearchParams(location.search).has('join')) {
+    section.querySelector('.eyebrow').textContent = 'You’ve been invited — sign in to join';
+  }
+  const err = $('#signin-error');
+  const run = async (fn) => {
+    err.textContent = '';
+    section.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      const me = await fn();
+      section.hidden = true;
+      afterSignIn(me);
+    } catch (e) {
+      console.error(e);
+      err.textContent = store.authError(e) || '';
+    } finally {
+      section.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+    }
+  };
+  $('#google-signin').onclick = () => run(() => store.signInWithGoogle());
+  $('#guest-signin').onclick = () => run(() => store.signInAsGuest());
+}
+
+function afterSignIn(me) {
+  if (me?.name) startApp();
+  else showOnboarding();
 }
 
 function showOnboarding() {
@@ -699,24 +761,25 @@ function showOnboarding() {
 }
 
 async function boot() {
+  let firebaseFailed = false;
   if (firebaseConfig) {
     try {
       const { createFirebaseStore } = await import('./store-firebase.js');
       store = await createFirebaseStore(firebaseConfig);
     } catch (e) {
-      console.error('Firebase failed to start; falling back to local mode.', e);
-      store = null;
+      console.error('Firebase failed to load; falling back to local mode.', e);
+      firebaseFailed = true;
     }
   }
   if (!store) store = createLocalStore();
 
-  let me;
+  let me = null;
   try {
     me = await store.init();
   } catch (e) {
     console.error(e);
     if (store.mode === 'firebase') {
-      toast('Couldn’t sign in to Firebase — using local mode');
+      firebaseFailed = true;
       store = createLocalStore();
       me = await store.init();
     }
@@ -724,16 +787,24 @@ async function boot() {
 
   const tag = $('#mode-tag');
   tag.hidden = false;
-  tag.textContent = store.mode === 'firebase' ? 'Synced' : 'Local · this device';
-  tag.title = store.mode === 'firebase'
-    ? 'Statuses sync through Firebase.'
-    : 'No Firebase config yet — data stays in this browser. Each tab is a separate person.';
+  if (store.mode === 'firebase') {
+    tag.textContent = store.emulated ? 'Synced · emulator' : 'Synced';
+    tag.title = 'Statuses sync through Firebase.';
+  } else if (firebaseFailed) {
+    tag.textContent = 'Offline · local only';
+    tag.classList.add('warn');
+    tag.title = 'Firebase couldn’t be reached, so this is running on browser storage. Reload to try again.';
+    toast('Couldn’t reach Firebase — running locally');
+  } else {
+    tag.textContent = 'Local · this device';
+    tag.title = 'No Firebase config — data stays in this browser. Each tab is a separate person.';
+  }
 
   buildComposer();
   wire();
 
-  if (me) startApp();
-  else showOnboarding();
+  if (store.canSignIn && !me) showSignIn();
+  else afterSignIn(me);
 }
 
 boot();

@@ -21,6 +21,16 @@ service cloud.firestore {
       return uid() in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
     }
 
+    // Your own profile (display name). Only you can read or write it.
+    match /users/{userId} {
+      allow read: if signedIn() && userId == uid();
+      allow create, update: if signedIn() && userId == uid()
+        && request.resource.data.keys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 32;
+      allow delete: if false;
+    }
+
     match /groups/{groupId} {
       allow get: if signedIn();
       allow list: if signedIn() && uid() in resource.data.members;

@@ -138,6 +138,16 @@ input:not([type]):focus-visible, input[type="datetime-local"]:focus-visible, tex
 .name-form { display: flex; gap: 16px; align-items: flex-end; max-width: 520px; }
 .name-form input { font-size: 30px; }
 .local-profiles { margin-top: 40px; display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.signin-actions { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+.btn.google { display: inline-flex; align-items: center; gap: 10px; padding: 15px 20px; }
+.signin-note { max-width: 440px; margin-top: 28px; }
+
+.account { padding: 16px 0 14px; border-bottom: 1px solid var(--rule); }
+.account .eyebrow { margin-bottom: 10px; }
+.account-line { margin: 0 0 14px; font: 400 19px/1.3 var(--serif); }
+.account-line small { display: block; font: 500 10px/1.6 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.account-actions { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.mode.warn { color: var(--accent); border-color: var(--accent); }
 
 /* ---------- shell ---------- */
 .shell {

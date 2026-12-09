@@ -24,22 +24,26 @@ While `js/firebase-config.js` exports `null`, the app keeps everything in this b
 
 ### Firebase mode (real, shared circles)
 
-Sharing a status with other people on other devices needs a backend. The app uses **Cloud Firestore** and **Anonymous Auth**, both on the free Spark plan. Pictures are shrunk in the browser (≤ 640 px JPEG) and stored on the status document, so **Cloud Storage is not needed**. Storage would require the paid Blaze plan.
+`js/firebase-config.js` is set to the **selfstatus-bddf1** project, and `.firebaserc` points the CLI at the same project. Sharing a status with other people on other devices needs a backend, and the app uses **Cloud Firestore** and **Firebase Auth**, both on the free Spark plan. Pictures are shrunk in the browser (≤ 640 px JPEG) and stored on the status document, so **Cloud Storage is not needed**. Storage would require the paid Blaze plan.
 
-## Firebase setup: signing in and picking a project
+People sign in with **Google**, so they stay the same person on every device, or as a **guest** (anonymous, tied to one browser). A guest can later use **Link Google account** in their profile, which keeps the same account, circles and statuses.
 
-You can do this entirely in the web console, or with the CLI. Both end with the same three things: a web config, Anonymous Auth enabled, and the rules deployed.
+To switch back to local mode, set `firebaseConfig` to `null`.
 
-### Option A: Firebase console (no install)
+## One-time Firebase console setup
 
-1. Go to <https://console.firebase.google.com> and sign in with your Google account.
-2. **Create a project** (or open an existing one). Google Analytics is optional; you can turn it off.
-3. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable.**
-4. **Build → Firestore Database → Create database.** Pick a region and start in **production mode**.
-5. In Firestore, open the **Rules** tab, paste in the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
-6. **Project settings (gear) → General → Your apps → Web (`</>`)**: register an app, then copy the `firebaseConfig` object into `js/firebase-config.js`.
+The config alone isn't enough. In the [Firebase console](https://console.firebase.google.com/project/selfstatus-bddf1) you also need to:
 
-### Option B: Firebase CLI
+1. **Authentication → Sign-in method**:
+   - Enable **Google**. Pick a support email and save.
+   - Enable **Anonymous**, for "Continue as guest".
+2. **Authentication → Settings → Authorized domains**: `localhost` and the project's `*.web.app` / `*.firebaseapp.com` domains are there by default. Add any other domain you host on, such as `yourname.github.io`.
+3. **Firestore Database → Create database** if you haven't yet. Choose production mode and any region.
+4. **Deploy the security rules.** Until you do, production mode blocks every read and write.
+   - Console: open **Firestore → Rules**, paste [`firestore.rules`](firestore.rules), then click **Publish**.
+   - CLI: see below.
+
+### With the Firebase CLI
 
 ```bash
 npm install -g firebase-tools
@@ -52,34 +56,26 @@ firebase login
 This opens a browser for Google sign-in. On a machine without a browser, use `firebase login --no-localhost`.
 
 ```bash
-firebase projects:list
-```
-
-```bash
-firebase use --add
-```
-
-Pick your project from the list and give it an alias such as `default`. This writes `.firebaserc`.
-
-```bash
 firebase deploy --only firestore:rules
 ```
 
-You still need to enable **Anonymous** sign-in once in the console (step 3 above), and copy the web config (step 6). The CLI can print the config:
-
-```bash
-firebase apps:sdkconfig web
-```
+`.firebaserc` already selects `selfstatus-bddf1`, so no `firebase use` is needed.
 
 ### Hosting (optional)
-
-`firebase.json` already serves this folder:
 
 ```bash
 firebase deploy --only hosting
 ```
 
-If you host somewhere else, add that domain under **Authentication → Settings → Authorized domains**.
+The app is then served at `https://selfstatus-bddf1.web.app`.
+
+### Local development with emulators
+
+```bash
+firebase emulators:start --only auth,firestore
+```
+
+Then serve the folder and open `http://localhost:8000/?emulator`. The app connects to the Auth (9099) and Firestore (8080) emulators instead of the live project. The flag is remembered for that tab, and only works on localhost.
 
 ## Files
 
@@ -89,13 +85,15 @@ If you host somewhere else, add that domain under **Authentication → Settings 
 | `css/style.css` | All styling: paper, ink, hairlines, paint-chip cards |
 | `js/app.js` | UI, composer, rendering, invites |
 | `js/store-local.js` | localStorage backend (local mode) |
-| `js/store-firebase.js` | Firestore and Anonymous Auth backend |
-| `js/firebase-config.js` | Your Firebase web config, or `null` for local mode |
+| `js/store-firebase.js` | Firestore and Auth (Google and guest) backend |
+| `js/firebase-config.js` | Firebase web config (`null` for local mode) |
+| `.firebaserc` | Selects the `selfstatus-bddf1` project for the CLI |
 | `firestore.rules` | Security rules |
 
 ## Data model and security
 
 ```
+users/{uid}                      name
 groups/{groupId}                 name, kind ('group'|'direct'), members[], memberNames{uid:name}, createdBy, createdAt
 groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image, note, until, setAt, uid, name
 ```
@@ -103,9 +101,11 @@ groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image
 - The random group id is the invite code. A signed-in user can read a group by id, but listing only returns your own groups.
 - You can only add or remove **yourself** from a group. One-on-ones cap at two people.
 - Statuses are readable only by members of that circle, and writable only by their owner.
+- `users/{uid}` (your display name) is readable and writable only by you.
 
 ## Known limits
 
-- Anonymous sign-in is tied to the browser. Clearing site data, or switching devices, makes you a new person. Adding Google sign-in would fix that.
+- Guest accounts are tied to the browser. Clearing site data loses them, unless Google has been linked.
+- Linking a Google account that already has its own Self/Status profile is refused. Sign out and sign in with Google instead; the guest's circles stay with the guest.
 - Expired statuses are hidden by the app but not deleted from Firestore until you post or clear again.
 - No push notifications. People see changes when the app is open, and those changes update live.

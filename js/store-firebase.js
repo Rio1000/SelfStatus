@@ -1,8 +1,9 @@
-// Firebase backend: Anonymous Auth + Cloud Firestore.
+// Firebase backend: Auth (Google or guest) + Cloud Firestore.
 // Works on the free Spark plan — pictures are compressed in the browser and
 // stored inline on the status document, so Cloud Storage isn't needed.
 //
 // Data model
+//   users/{uid}                      { name }
 //   groups/{groupId}                 { name, kind: 'group'|'direct', members[], memberNames{uid:name}, createdBy, createdAt }
 //   groups/{groupId}/statuses/{uid}  { uid, name, kind, color, headline, needs[], capacity, image, note, until, setAt }
 //
@@ -12,54 +13,135 @@
 const V = '13.4.0';
 const SDK = `https://www.gstatic.com/firebasejs/${V}`;
 
+// Local development against the Firebase emulators: open the app with ?emulator
+// (remembered for the tab). Only honoured on localhost.
+const EMULATOR_KEY = 'selfstatus:emulator';
+function wantsEmulator() {
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return false;
+  if (new URLSearchParams(location.search).has('emulator')) sessionStorage.setItem(EMULATOR_KEY, '1');
+  return sessionStorage.getItem(EMULATOR_KEY) === '1';
+}
+
+const friendlyAuthError = (e) => ({
+  'auth/popup-closed-by-user': null,
+  'auth/cancelled-popup-request': null,
+  'auth/operation-not-allowed': 'That sign-in method isn’t enabled in the Firebase console yet.',
+  'auth/unauthorized-domain': `This domain (${location.hostname}) isn’t on the Firebase project’s authorized domains list.`,
+  'auth/network-request-failed': 'Couldn’t reach Firebase. Check your connection.',
+  'auth/credential-already-in-use': 'That Google account already has its own Self/Status profile.',
+}[e?.code] ?? (e?.message || 'Sign-in failed.'));
+
 export async function createFirebaseStore(config) {
-  const [{ initializeApp }, authMod, fs] = await Promise.all([
+  const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
     import(`${SDK}/firebase-firestore.js`),
   ]);
-  const { getAuth, signInAnonymously, onAuthStateChanged } = authMod;
+  const {
+    getAuth, onAuthStateChanged, signInAnonymously, signInWithPopup, signInWithRedirect,
+    getRedirectResult, linkWithPopup, GoogleAuthProvider, signOut, connectAuthEmulator,
+  } = A;
   const {
     getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where,
     onSnapshot, serverTimestamp, writeBatch, arrayUnion, arrayRemove, deleteField,
-  } = fs;
+    connectFirestoreEmulator,
+  } = F;
 
   const app = initializeApp(config);
   const auth = getAuth(app);
   const db = getFirestore(app);
+  const emulated = wantsEmulator();
+  if (emulated) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
 
-  const NAME_KEY = 'selfstatus:name';
-  let me = null;
+  const google = new GoogleAuthProvider();
+  google.setCustomParameters({ prompt: 'select_account' });
+
+  let me = null;       // { uid, name, email, guest }
   let myGroupIds = [];
 
   const toMillis = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : t ?? 0);
+  const firstName = (s) => (s || '').trim().split(/\s+/)[0].slice(0, 32);
+
+  /** Build `me` from the signed-in user and their users/{uid} profile. */
+  async function loadMe(user) {
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    let name = snap.exists() ? snap.data().name : null;
+    if (!name && user.displayName) {
+      name = firstName(user.displayName);
+      await setDoc(doc(db, 'users', user.uid), { name }, { merge: true });
+    }
+    me = { uid: user.uid, name: name || null, email: user.email || null, guest: user.isAnonymous };
+    return me;
+  }
+
+  async function withPopupFallback(popupFn, redirectFn) {
+    try {
+      return await popupFn();
+    } catch (e) {
+      // Some mobile browsers block popups: fall back to a full-page redirect.
+      if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+        await redirectFn();
+        return new Promise(() => {}); // page is navigating away
+      }
+      throw e;
+    }
+  }
 
   return {
     mode: 'firebase',
+    emulated,
+    canSignIn: true,
+    authError: friendlyAuthError,
 
+    /** Resolves with the signed-in profile, or null if nobody is signed in yet. */
     async init() {
-      const user = await new Promise((resolve, reject) => {
-        const off = onAuthStateChanged(auth, (u) => {
-          if (u) { off(); resolve(u); }
-        }, reject);
-        signInAnonymously(auth).catch((e) => { off(); reject(e); });
+      try { await getRedirectResult(auth); } catch (e) { console.warn('redirect sign-in', e); }
+      const user = await new Promise((resolve) => {
+        const off = onAuthStateChanged(auth, (u) => { off(); resolve(u); });
       });
-      const name = localStorage.getItem(NAME_KEY);
-      me = { uid: user.uid, name: name || null };
-      return me.name ? me : null;
+      return user ? loadMe(user) : null;
+    },
+
+    async signInWithGoogle() {
+      const cred = await withPopupFallback(
+        () => signInWithPopup(auth, google),
+        () => signInWithRedirect(auth, google),
+      );
+      return loadMe(cred.user);
+    },
+
+    async signInAsGuest() {
+      const cred = await signInAnonymously(auth);
+      return loadMe(cred.user);
+    },
+
+    /** Turn a guest account into a Google account, keeping the same uid and circles. */
+    async linkGoogle() {
+      const cred = await linkWithPopup(auth.currentUser, google);
+      await cred.user.reload();
+      me.email = cred.user.email;
+      me.guest = false;
+      return me;
+    },
+
+    async signOut() {
+      await signOut(auth);
     },
 
     listProfiles: () => [],
 
     async setName(name) {
       me.name = name;
-      localStorage.setItem(NAME_KEY, name);
+      await setDoc(doc(db, 'users', me.uid), { name }, { merge: true });
       // Keep the name shown in every circle (and on live statuses) in step.
-      const batch = writeBatch(db);
-      for (const gid of myGroupIds) {
-        batch.update(doc(db, 'groups', gid), { [`memberNames.${me.uid}`]: name });
+      if (myGroupIds.length) {
+        const batch = writeBatch(db);
+        for (const gid of myGroupIds) batch.update(doc(db, 'groups', gid), { [`memberNames.${me.uid}`]: name });
+        await batch.commit();
       }
-      await batch.commit();
       await Promise.all(myGroupIds.map(async (gid) => {
         const ref = doc(db, 'groups', gid, 'statuses', me.uid);
         const snap = await getDoc(ref);
@@ -74,7 +156,7 @@ export async function createFirebaseStore(config) {
       const q = query(collection(db, 'groups'), where('members', 'array-contains', me.uid));
       return onSnapshot(q, (snap) => {
         const groups = snap.docs
-          .map((d) => ({ id: d.id, ...d.data(), createdAt: toMillis(d.data().createdAt) }))
+          .map((d) => ({ id: d.id, ...d.data(), createdAt: toMillis(d.data().createdAt) || Date.now() }))
           .sort((a, b) => a.createdAt - b.createdAt);
         myGroupIds = groups.map((g) => g.id);
         cb(groups);
@@ -82,14 +164,31 @@ export async function createFirebaseStore(config) {
     },
 
     watchStatuses(groupId, cb) {
-      return onSnapshot(collection(db, 'groups', groupId, 'statuses'), (snap) => {
-        const out = {};
-        snap.forEach((d) => {
-          const s = d.data();
-          out[d.id] = { ...s, setAt: toMillis(s.setAt), until: toMillis(s.until) };
+      // Right after creating or joining a circle, the group change is still only
+      // local; the rules (which read the server copy) refuse until it commits, and
+      // a refused listener stays dead. So retry a few times before giving up.
+      let off = () => {};
+      let stopped = false;
+      let attempt = 0;
+      const listen = () => {
+        off = onSnapshot(collection(db, 'groups', groupId, 'statuses'), (snap) => {
+          attempt = 0;
+          const out = {};
+          snap.forEach((d) => {
+            const s = d.data();
+            out[d.id] = { ...s, setAt: toMillis(s.setAt) || Date.now(), until: toMillis(s.until) };
+          });
+          cb(out);
+        }, (err) => {
+          if (!stopped && err?.code === 'permission-denied' && attempt < 6) {
+            setTimeout(() => { if (!stopped) listen(); }, 400 * 2 ** attempt++);
+          } else {
+            console.error('status listener', err);
+          }
         });
-        cb(out);
-      }, (err) => console.error('status listener', err));
+      };
+      listen();
+      return () => { stopped = true; off(); };
     },
 
     async createGroup({ name, kind }) {
@@ -146,6 +245,7 @@ export async function createFirebaseStore(config) {
     },
 
     async clearStatus(groupIds) {
+      if (!groupIds.length) return;
       const batch = writeBatch(db);
       for (const gid of groupIds) batch.delete(doc(db, 'groups', gid, 'statuses', me.uid));
       await batch.commit();
