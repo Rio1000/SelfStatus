@@ -9,11 +9,11 @@
 
 export const firebaseConfig = null;
 
-// export const firebaseConfig = {
-//   apiKey: "…",
-//   authDomain: "your-project.firebaseapp.com",
-//   projectId: "your-project",
-//   storageBucket: "your-project.appspot.com",
-//   messagingSenderId: "…",
-//   appId: "…",
-// };
+const firebaseConfig = {
+  apiKey: "AIzaSyB8knrB-axu0sgyI3dfcVU-raQaWbdaiBc",
+  authDomain: "selfstatus-bddf1.firebaseapp.com",
+  projectId: "selfstatus-bddf1",
+  storageBucket: "selfstatus-bddf1.firebasestorage.app",
+  messagingSenderId: "527127094201",
+  appId: "1:527127094201:web:a30b0403c6715b4673cc68"
+};
