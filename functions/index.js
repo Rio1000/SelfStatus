@@ -3,6 +3,7 @@
 // Needs the Blaze plan to deploy (`firebase deploy --only functions`).
 
 const { onDocumentWritten, onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { setGlobalOptions } = require('firebase-functions/v2');
 const { defineString } = require('firebase-functions/params');
 const { logger } = require('firebase-functions');
 const { initializeApp } = require('firebase-admin/app');
@@ -11,6 +12,10 @@ const { getMessaging } = require('firebase-admin/messaging');
 const {
   isFreshPost, wants, buildNotification, nudgeRecipients, buildNudgeNotification, DEAD_TOKEN_CODES,
 } = require('./notify');
+
+// A circle of friends never needs more than a couple of instances; the cap also
+// bounds the bill if something ever loops.
+setGlobalOptions({ maxInstances: 2 });
 
 initializeApp();
 const db = getFirestore();
