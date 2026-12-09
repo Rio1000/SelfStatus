@@ -507,7 +507,9 @@ async function renderNotifySection() {
   document.querySelectorAll('#notify-pref input').forEach((i) => { i.checked = i.value === pref; });
 
   const btn = $('#notify-toggle');
-  btn.textContent = on ? 'Turn off for this device' : 'Turn on for this device';
+  // "Turn on" is the main action here, so it gets the solid button; "Turn off" stays quiet.
+  btn.innerHTML = on ? 'Turn off for this device' : '<span aria-hidden="true">🔔</span> Turn on for this device';
+  btn.classList.toggle('ghost', on);
   btn.disabled = !supported || (denied && !on);
 
   let hint = '';
