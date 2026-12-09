@@ -1,0 +1,70 @@
+rules_version = '2';
+
+// Self/Status security rules.
+// - A circle (group or one-on-one) is readable by id to any signed-in user: the
+//   random id is the invite code. Listing only returns circles you belong to.
+// - You can only ever add or remove *yourself* from a circle.
+// - Statuses are readable by members of that circle and writable only by their owner.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function onlyChanged(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function onlyMyNameChanged() {
+      return request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([uid()]);
+    }
+    function isMember(groupId) {
+      return uid() in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+    }
+
+    match /groups/{groupId} {
+      allow get: if signedIn();
+      allow list: if signedIn() && uid() in resource.data.members;
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'kind', 'members', 'memberNames', 'createdBy', 'createdAt'])
+        && request.resource.data.kind in ['group', 'direct']
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.members == [uid()]
+        && request.resource.data.memberNames.keys().hasOnly([uid()])
+        && request.resource.data.createdBy == uid()
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if signedIn() && onlyChanged(['members', 'memberNames']) && onlyMyNameChanged() && (
+        // join: members becomes old members + me
+        (!(uid() in resource.data.members)
+          && request.resource.data.members.toSet() == resource.data.members.toSet().union([uid()].toSet())
+          && request.resource.data.members.size() == resource.data.members.size() + 1
+          && (resource.data.kind != 'direct' || request.resource.data.members.size() <= 2))
+        ||
+        // leave: members becomes old members - me
+        ((uid() in resource.data.members)
+          && request.resource.data.members.toSet() == resource.data.members.toSet().difference([uid()].toSet()))
+        ||
+        // rename myself
+        ((uid() in resource.data.members)
+          && request.resource.data.members == resource.data.members)
+      );
+
+      allow delete: if false;
+
+      match /statuses/{statusUid} {
+        allow read: if signedIn() && isMember(groupId);
+        allow delete: if signedIn() && statusUid == uid();
+        allow create, update: if signedIn() && statusUid == uid() && isMember(groupId)
+          && request.resource.data.uid == uid()
+          && request.resource.data.kind in ['mind', 'body', 'focus', 'detox', 'need']
+          && request.resource.data.color is string && request.resource.data.color.matches('^#[0-9a-f]{6}$')
+          && request.resource.data.until is int
+          && (request.resource.data.image == null
+              || (request.resource.data.image is string && request.resource.data.image.size() < 400000))
+          && request.resource.data.headline.size() <= 60
+          && request.resource.data.note.size() <= 280;
+      }
+    }
+  }
+}

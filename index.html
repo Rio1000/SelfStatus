@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Self/Status</title>
+  <meta name="description" content="Tell the people close to you how you are — mind, body, focus, or offline.">
+  <meta name="theme-color" content="#efebe2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="./" aria-label="Self/Status home">Self<span>/</span>Status</a>
+    <div class="masthead-meta">
+      <span class="mode" id="mode-tag" hidden></span>
+      <button class="link" id="me-button" hidden></button>
+    </div>
+  </header>
+
+  <!-- First run: name -->
+  <section class="onboard" id="onboard" hidden>
+    <p class="eyebrow">No. 01 — Introductions</p>
+    <h1 class="display">What should people<br><em>call you?</em></h1>
+    <form id="name-form" class="name-form" autocomplete="off">
+      <input id="name-input" name="name" maxlength="32" placeholder="Your name" required>
+      <button class="btn" type="submit">Continue</button>
+    </form>
+    <div id="local-profiles" class="local-profiles" hidden></div>
+  </section>
+
+  <!-- Main app -->
+  <main class="shell" id="shell" hidden>
+    <aside class="rail">
+      <section class="mine">
+        <p class="eyebrow">You, right now</p>
+        <div id="my-chip"></div>
+        <div class="mine-actions">
+          <button class="btn" id="set-status">Set status</button>
+          <button class="btn ghost" id="clear-status" hidden>Clear</button>
+        </div>
+      </section>
+
+      <section class="circles">
+        <div class="rail-head">
+          <p class="eyebrow">Circles</p>
+          <div class="rail-head-actions">
+            <button class="link" data-new="group">+ Group</button>
+            <button class="link" data-new="direct">+ 1:1</button>
+          </div>
+        </div>
+        <ol id="circle-list" class="circle-list"></ol>
+        <p class="muted small" id="no-circles" hidden>Nothing here yet. Start a group, or a one-on-one, and send the invite link.</p>
+      </section>
+    </aside>
+
+    <section class="stage" id="stage"></section>
+  </main>
+
+  <!-- Status composer -->
+  <dialog id="composer" class="sheet">
+    <form id="status-form" method="dialog" novalidate>
+      <header class="sheet-head">
+        <p class="eyebrow">New status</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+
+      <fieldset class="field">
+        <legend>Kind</legend>
+        <div class="kinds" id="kind-options"></div>
+      </fieldset>
+
+      <fieldset class="field" id="needs-field" hidden>
+        <legend>What would help</legend>
+        <div class="tags" id="need-options"></div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Colour</legend>
+        <div class="swatches" id="swatch-options"></div>
+      </fieldset>
+
+      <label class="field">
+        <span class="legend">In a few words</span>
+        <input id="headline" maxlength="60" placeholder="">
+      </label>
+
+      <fieldset class="field" id="capacity-field">
+        <legend>Capacity <span class="muted">— optional</span></legend>
+        <div class="capacity" id="capacity-options"></div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Picture <span class="muted">— optional</span></legend>
+        <div class="picture">
+          <label class="btn ghost file">
+            <input type="file" id="picture-input" accept="image/*">
+            <span id="picture-label">Choose image</span>
+          </label>
+          <div id="picture-preview" class="picture-preview" hidden></div>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend id="duration-legend">For how long</legend>
+        <div class="tags" id="duration-options"></div>
+        <input type="datetime-local" id="custom-until" class="custom-until" hidden>
+        <p class="hint" id="until-hint"></p>
+      </fieldset>
+
+      <label class="field">
+        <span class="legend">More context <span class="muted">— optional</span></span>
+        <textarea id="note" maxlength="280" rows="3" placeholder="Anything people should know."></textarea>
+      </label>
+
+      <fieldset class="field" id="audience-field">
+        <legend>Share with</legend>
+        <div class="audience" id="audience-options"></div>
+      </fieldset>
+
+      <p class="form-error" id="form-error" role="alert"></p>
+
+      <footer class="sheet-foot">
+        <button class="btn" type="submit" id="post-status">Post status</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Create circle -->
+  <dialog id="creator" class="sheet small-sheet">
+    <form id="create-form" method="dialog">
+      <header class="sheet-head">
+        <p class="eyebrow" id="create-title">New group</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <label class="field" id="create-name-field">
+        <span class="legend">Name</span>
+        <input id="create-name" maxlength="40" placeholder="Flatmates, Studio, Family…">
+      </label>
+      <p class="muted small" id="create-explain"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit">Create</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Join confirmation -->
+  <dialog id="joiner" class="sheet small-sheet">
+    <form method="dialog" id="join-form">
+      <header class="sheet-head">
+        <p class="eyebrow">Invitation</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <h2 class="display small" id="join-title"></h2>
+      <p class="muted small" id="join-explain"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit" id="join-confirm">Join</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Profile -->
+  <dialog id="profile" class="sheet small-sheet">
+    <form method="dialog" id="profile-form">
+      <header class="sheet-head">
+        <p class="eyebrow">You</p>
+        <button type="button" class="link" data-close>Close</button>
+      </header>
+      <label class="field">
+        <span class="legend">Name</span>
+        <input id="profile-name" maxlength="32" required>
+      </label>
+      <p class="muted small" id="profile-explain"></p>
+      <footer class="sheet-foot">
+        <button class="btn" type="submit">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
