@@ -90,6 +90,21 @@ export function createLocalStore() {
 
     me: () => me,
 
+    // ---- notifications (this browser only: shown while the app is open) ----
+    remotePush: false,
+    pushSupported: async () => 'Notification' in window,
+    pushEnabled: () => localStorage.getItem('selfstatus:localNotify') === '1' && Notification.permission === 'granted',
+    async enablePush() {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw Object.assign(new Error('Notifications are blocked for this site in your browser settings.'), { code: 'push/denied' });
+      localStorage.setItem('selfstatus:localNotify', '1');
+    },
+    async disablePush() { localStorage.removeItem('selfstatus:localNotify'); },
+    async refreshPush() {},
+    async onForegroundMessage() {},
+    notifyPref: () => localStorage.getItem('selfstatus:notifyPref') || 'all',
+    async setNotifyPref(pref) { localStorage.setItem('selfstatus:notifyPref', pref); },
+
     watchGroups(cb) {
       return subscribe(() => {
         const d = data();

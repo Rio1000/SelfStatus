@@ -75,7 +75,38 @@ The app is then served at `https://selfstatus-bddf1.web.app`.
 firebase emulators:start --only auth,firestore
 ```
 
-Then serve the folder and open `http://localhost:8000/?emulator`. The app connects to the Auth (9099) and Firestore (8080) emulators instead of the live project. The flag is remembered for that tab, and only works on localhost.
+Add `functions` to that list to run the notification function too. Then serve the folder and open `http://localhost:8000/?emulator`. The app connects to the Auth (9099) and Firestore (8080) emulators instead of the live project. The flag is remembered for that tab, and only works on localhost.
+
+## Notifications
+
+Open your name (top right) → **Notifications**. Choose **Every status**, **Only needs** or **Nothing**; the choice applies to all your devices. Then press **Turn on for this device**. There are two delivery paths:
+
+| | Needs | When it arrives |
+| --- | --- | --- |
+| **Push** (Firebase Cloud Messaging and the `notifyOnStatus` Cloud Function) | **Blaze plan**, plus deploying the function | Any time, even with the app closed |
+| **In-browser** (no server) | Nothing extra; also works in local mode | While Self/Status is open in a background tab |
+
+Both use the same tag per person, so one status never shows twice on the same device. Clicking a notification opens that circle.
+
+### Turning on real push
+
+1. **Upgrade to Blaze.** In the console, open *Usage and billing → Modify plan*. Cloud Functions require it. At this scale it stays within the free allowance, but a card is required. Setting a budget alert is a good idea.
+2. **Deploy the function:**
+
+   ```bash
+   cd functions && npm install && cd ..
+   ```
+
+   ```bash
+   firebase deploy --only functions
+   ```
+
+3. *(Optional)* **Use your own Web Push key.** Go to *Project settings → Cloud Messaging → Web Push certificates → Generate key pair*, then put the public key in `vapidKey` in `js/firebase-config.js`. If you leave it `null`, Firebase's default key is used.
+4. **Not hosting on `selfstatus-bddf1.web.app`?** Tell the function where the app lives, so clicks open the right place. Create `functions/.env` containing one line, for example `APP_URL=https://yourname.github.io/SelfStatus/`, then deploy the function again.
+
+**iPhone and iPad:** web push only works once the app is installed. Open the site in Safari, tap **Share → Add to Home Screen**, open Self/Status from the Home Screen, then turn notifications on. iOS 16.4 or later is required.
+
+Function code is in `functions/index.js`. The wording and rules live in `functions/notify.js`, which has unit tests (`cd functions && npm test`).
 
 ## Files
 
@@ -88,12 +119,16 @@ Then serve the folder and open `http://localhost:8000/?emulator`. The app connec
 | `js/store-firebase.js` | Firestore and Auth (Google and guest) backend |
 | `js/firebase-config.js` | Firebase web config (`null` for local mode) |
 | `.firebaserc` | Selects the `selfstatus-bddf1` project for the CLI |
+| `firebase-messaging-sw.js` | Service worker that receives push messages |
+| `manifest.webmanifest`, `icons/` | Installable app (needed for iPhone push) |
+| `functions/` | Cloud Function that sends push notifications |
 | `firestore.rules` | Security rules |
 
 ## Data model and security
 
 ```
-users/{uid}                      name
+users/{uid}                      name, notify ('all'|'needs'|'off')
+users/{uid}/tokens/{fcmToken}    createdAt, ua
 groups/{groupId}                 name, kind ('group'|'direct'), members[], memberNames{uid:name}, createdBy, createdAt
 groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image, note, until, setAt, uid, name
 ```
@@ -108,4 +143,4 @@ groups/{groupId}/statuses/{uid}  kind, color, headline, needs[], capacity, image
 - Guest accounts are tied to the browser. Clearing site data loses them, unless Google has been linked.
 - Linking a Google account that already has its own Self/Status profile is refused. Sign out and sign in with Google instead; the guest's circles stay with the guest.
 - Expired statuses are hidden by the app but not deleted from Firestore until you post or clear again.
-- No push notifications. People see changes when the app is open, and those changes update live.
+- Push needs the Blaze plan. Without it, notifications only appear while the app is open in a background tab.

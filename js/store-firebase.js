@@ -31,7 +31,7 @@ const friendlyAuthError = (e) => ({
   'auth/credential-already-in-use': 'That Google account already has its own Self/Status profile.',
 }[e?.code] ?? (e?.message || 'Sign-in failed.'));
 
-export async function createFirebaseStore(config) {
+export async function createFirebaseStore(config, { vapidKey = null } = {}) {
   const [{ initializeApp }, A, F] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -73,8 +73,37 @@ export async function createFirebaseStore(config) {
       name = firstName(user.displayName);
       await setDoc(doc(db, 'users', user.uid), { name }, { merge: true });
     }
-    me = { uid: user.uid, name: name || null, email: user.email || null, guest: user.isAnonymous };
+    const notify = (snap.exists() && snap.data().notify) || 'all';
+    me = { uid: user.uid, name: name || null, email: user.email || null, guest: user.isAnonymous, notify };
     return me;
+  }
+
+  // ---- Push notifications (Firebase Cloud Messaging) ----
+  const TOKEN_KEY = 'selfstatus:pushToken';
+  let messagingMod = null;
+  let messaging = null;
+  async function getMessagingOnce() {
+    if (messaging) return { M: messagingMod, messaging };
+    messagingMod = await import(`${SDK}/firebase-messaging.js`);
+    if (!(await messagingMod.isSupported())) throw Object.assign(new Error('Push isn’t supported in this browser.'), { code: 'push/unsupported' });
+    messaging = messagingMod.getMessaging(app);
+    return { M: messagingMod, messaging };
+  }
+  async function swRegistration() {
+    const url = new URL(`firebase-messaging-sw.js?config=${encodeURIComponent(JSON.stringify(config))}`, location.href);
+    const reg = await navigator.serviceWorker.register(url, { scope: './' });
+    await navigator.serviceWorker.ready;
+    return reg;
+  }
+  async function registerToken() {
+    const { M, messaging: msg } = await getMessagingOnce();
+    const token = await M.getToken(msg, { serviceWorkerRegistration: await swRegistration(), ...(vapidKey ? { vapidKey } : {}) });
+    if (!token) throw new Error('No push token was issued.');
+    const previous = localStorage.getItem(TOKEN_KEY);
+    if (previous && previous !== token) await deleteDoc(doc(db, 'users', me.uid, 'tokens', previous)).catch(() => {});
+    await setDoc(doc(db, 'users', me.uid, 'tokens', token), { createdAt: serverTimestamp(), ua: navigator.userAgent.slice(0, 300) });
+    localStorage.setItem(TOKEN_KEY, token);
+    return token;
   }
 
   async function withPopupFallback(popupFn, redirectFn) {
@@ -128,10 +157,54 @@ export async function createFirebaseStore(config) {
     },
 
     async signOut() {
+      await this.disablePush().catch(() => {});
       await signOut(auth);
     },
 
     listProfiles: () => [],
+
+    // ---- notifications ----
+    remotePush: true,
+
+    async pushSupported() {
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) return false;
+      try { await getMessagingOnce(); return true; } catch { return false; }
+    },
+
+    pushEnabled() {
+      return !!localStorage.getItem(TOKEN_KEY) && Notification.permission === 'granted';
+    },
+
+    async enablePush() {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw Object.assign(new Error('Notifications are blocked for this site in your browser settings.'), { code: 'push/denied' });
+      await registerToken();
+    },
+
+    async disablePush() {
+      const token = localStorage.getItem(TOKEN_KEY);
+      localStorage.removeItem(TOKEN_KEY);
+      if (token) await deleteDoc(doc(db, 'users', me.uid, 'tokens', token)).catch(() => {});
+      try { const { M, messaging: msg } = await getMessagingOnce(); await M.deleteToken(msg); } catch {}
+    },
+
+    /** Tokens rotate; re-register quietly on each visit if push is on. */
+    async refreshPush() {
+      if (!this.pushEnabled()) return;
+      try { await registerToken(); } catch (e) { console.warn('push refresh', e); }
+    },
+
+    async onForegroundMessage(cb) {
+      if (!this.pushEnabled()) return;
+      try { const { M, messaging: msg } = await getMessagingOnce(); M.onMessage(msg, cb); } catch {}
+    },
+
+    notifyPref: () => me?.notify || 'all',
+
+    async setNotifyPref(pref) {
+      me.notify = pref;
+      await setDoc(doc(db, 'users', me.uid), { notify: pref }, { merge: true });
+    },
 
     async setName(name) {
       me.name = name;

@@ -15,3 +15,8 @@ export const firebaseConfig = {
   messagingSenderId: "527127094201",
   appId: "1:527127094201:web:a30b0403c6715b4673cc68",
 };
+
+// Optional: your Web Push certificate's public key, for push notifications.
+// Firebase console → Project settings → Cloud Messaging → Web Push certificates.
+// Leave null to use Firebase's default key.
+export const vapidKey = null;

@@ -1,4 +1,4 @@
-import { firebaseConfig } from './firebase-config.js';
+import { firebaseConfig, vapidKey } from './firebase-config.js';
 import { createLocalStore } from './store-local.js';
 
 /* ------------------------------------------------------------------ */
@@ -288,6 +288,104 @@ function render() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Notifications                                                       */
+/* ------------------------------------------------------------------ */
+
+// Same wording as functions/notify.js (the server-sent push).
+function notificationText(s, g) {
+  const name = s.name || 'Someone';
+  const left = fmtSpan(s.until - Date.now());
+  const where = g && g.kind !== 'direct' ? ` · ${g.name}` : '';
+  const headline = (s.headline || '').trim();
+  if (s.kind === 'detox') return { title: `${name} is offline`, body: [`Back ${fmtClock(s.until)}`, headline].filter(Boolean).join(' — ') + where };
+  if (s.kind === 'need') {
+    const needs = (s.needs || []).join(', ');
+    return { title: needs ? `${name} could use: ${needs}` : `${name} needs something`, body: [headline, `for ${left}`].filter(Boolean).join(' — ') + where };
+  }
+  return { title: `${name} · ${KINDS[s.kind]?.label || 'Status'}`, body: [headline, `for ${left}`].filter(Boolean).join(' — ') + where };
+}
+
+const wantsKind = (pref, kind) => pref !== 'off' && (pref !== 'needs' || kind === 'need');
+
+/**
+ * In-browser notifications: while the app is open but in the background, show a
+ * notification when someone posts. Works without Cloud Functions. Uses the same
+ * tag as server push, so the two never stack up on one device.
+ */
+const seenPosts = new Map(); // groupId -> Map(uid -> setAt)
+async function noticeNewPosts(groupId, byUser) {
+  const prev = seenPosts.get(groupId);
+  const next = new Map(Object.entries(byUser).map(([u, st]) => [u, st.setAt]));
+  seenPosts.set(groupId, next);
+  if (!prev) return; // first load: just a baseline
+
+  const uid = store.me().uid;
+  const fresh = Object.entries(byUser).filter(([u, st]) => u !== uid && isLive(st) && prev.get(u) !== st.setAt);
+  if (!fresh.length) return;
+  if (document.visibilityState === 'visible') return; // they can see it already
+  if (!store.pushEnabled() || !wantsKind(store.notifyPref(), fresh[0][1].kind)) return;
+
+  const g = state.groups.find((x) => x.id === groupId);
+  for (const [u, st] of fresh) {
+    if (!wantsKind(store.notifyPref(), st.kind)) continue;
+    const { title, body } = notificationText(st, g);
+    const url = new URL(`?circle=${encodeURIComponent(groupId)}`, location.href).toString();
+    const opts = { body, tag: `status-${u}`, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { url } };
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg) await reg.showNotification(title, opts);
+      else new Notification(title, opts);
+    } catch (e) {
+      console.warn('notification', e);
+    }
+  }
+}
+
+async function renderNotifySection() {
+  const supported = await store.pushSupported();
+  const on = supported && store.pushEnabled();
+  const denied = 'Notification' in window && Notification.permission === 'denied';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+  $('#notify-state').innerHTML = on
+    ? `On for this device<small>${store.remotePush ? 'Push — arrives even when the app is closed' : 'Shown while the app is open in the background'}</small>`
+    : `Off on this device<small>${denied ? 'Blocked in your browser’s site settings' : 'Choose what you want, then turn it on'}</small>`;
+
+  const pref = store.notifyPref();
+  document.querySelectorAll('#notify-pref input').forEach((i) => { i.checked = i.value === pref; });
+
+  const btn = $('#notify-toggle');
+  btn.textContent = on ? 'Turn off for this device' : 'Turn on for this device';
+  btn.disabled = !supported || (denied && !on);
+
+  let hint = '';
+  if (!supported && ios && !standalone) hint = 'On iPhone and iPad: tap Share → Add to Home Screen, open Self/Status from there, then turn this on.';
+  else if (!supported) hint = 'This browser can’t receive push notifications.';
+  else if (denied) hint = 'Allow notifications for this site in your browser settings, then try again.';
+  else hint = 'Your choice above applies to all your devices.';
+  $('#notify-hint').textContent = hint;
+}
+
+let foregroundHooked = false;
+function hookForegroundMessages() {
+  if (foregroundHooked || !store.pushEnabled()) return;
+  foregroundHooked = true;
+  store.onForegroundMessage((payload) => {
+    const t = payload?.notification?.title;
+    if (t) toast(t);
+  });
+}
+
+function openCircleFromURL(href = location.href) {
+  const id = new URL(href).searchParams.get('circle');
+  if (!id) return;
+  if (href === location.href) history.replaceState(null, '', location.pathname);
+  if (state.groups.some((g) => g.id === id)) { state.selected = id; render(); }
+  else state.pendingCircle = id;
+}
+
+/* ------------------------------------------------------------------ */
 /* Subscriptions                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -301,6 +399,7 @@ function syncWatchers() {
     state.unwatchers.set(id, store.watchStatuses(id, (byUser) => {
       state.statuses[id] = byUser;
       render();
+      noticeNewPosts(id, byUser);
     }));
   }
 }
@@ -313,6 +412,10 @@ function startApp() {
 
   store.watchGroups((groups) => {
     state.groups = groups;
+    if (state.pendingCircle && groups.some((g) => g.id === state.pendingCircle)) {
+      state.selected = state.pendingCircle;
+      state.pendingCircle = null;
+    }
     if (!groups.some((g) => g.id === state.selected)) state.selected = groups[0]?.id ?? null;
     syncWatchers();
     render();
@@ -322,6 +425,15 @@ function startApp() {
   setInterval(render, 30_000);
 
   handleInviteInURL();
+  openCircleFromURL();
+
+  // Notifications: keep this device's push token fresh; show pushes that
+  // arrive while the app is in front as a toast (the cards update live anyway).
+  store.refreshPush();
+  hookForegroundMessages();
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type === 'open-circle') openCircleFromURL(e.data.url);
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -660,6 +772,7 @@ function wire() {
         : `${esc(me.email || 'Google account')}<small>Signed in with Google</small>`;
       $('#link-google').hidden = !me.guest;
     }
+    renderNotifySection();
     $('#profile-explain').textContent = store.mode === 'local'
       ? 'Local mode: this tab is one person. Open another tab to be someone else.'
       : 'Your name is shown to everyone in your circles.';
@@ -678,6 +791,40 @@ function wire() {
       const msg = store.authError(e);
       if (msg) $('#profile-error').textContent = msg;
     }
+  });
+
+  $('#notify-pref').addEventListener('change', async (e) => {
+    try {
+      await store.setNotifyPref(e.target.value);
+      toast(e.target.value === 'off' ? 'Notifications paused' : e.target.value === 'needs' ? 'Only needs will notify you' : 'Every status will notify you');
+    } catch (err) {
+      console.error(err);
+      $('#profile-error').textContent = 'Couldn’t save that preference.';
+    }
+  });
+
+  $('#notify-toggle').addEventListener('click', async () => {
+    const btn = $('#notify-toggle');
+    btn.disabled = true;
+    $('#notify-hint').textContent = '';
+    try {
+      if (store.pushEnabled()) {
+        await store.disablePush();
+        toast('Notifications off for this device');
+      } else {
+        await store.enablePush();
+        hookForegroundMessages();
+        toast('Notifications on');
+      }
+    } catch (e) {
+      console.error(e);
+      $('#notify-hint').textContent = /registration failed|push service/i.test(e.message || '')
+        ? 'This browser wouldn’t set up push for this site. Check that notifications are allowed for it, then try again.'
+        : (e.message || 'Couldn’t turn notifications on.');
+      btn.disabled = false;
+      return;
+    }
+    await renderNotifySection();
   });
 
   $('#sign-out').addEventListener('click', async () => {
@@ -765,7 +912,7 @@ async function boot() {
   if (firebaseConfig) {
     try {
       const { createFirebaseStore } = await import('./store-firebase.js');
-      store = await createFirebaseStore(firebaseConfig);
+      store = await createFirebaseStore(firebaseConfig, { vapidKey });
     } catch (e) {
       console.error('Firebase failed to load; falling back to local mode.', e);
       firebaseFailed = true;

@@ -6,6 +6,11 @@
   <title>Self/Status</title>
   <meta name="description" content="Tell the people close to you how you are — mind, body, focus, or offline.">
   <meta name="theme-color" content="#efebe2">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Status">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -195,6 +200,19 @@
           <button class="link" type="button" id="sign-out">Sign out</button>
         </div>
         <p class="form-error" id="profile-error" role="alert"></p>
+      </div>
+      <div class="account" id="notify-section">
+        <p class="eyebrow">Notifications</p>
+        <p class="account-line" id="notify-state"></p>
+        <div class="tags" id="notify-pref">
+          <label><input type="radio" name="notify" value="all"><span>Every status</span></label>
+          <label><input type="radio" name="notify" value="needs"><span>Only needs</span></label>
+          <label><input type="radio" name="notify" value="off"><span>Nothing</span></label>
+        </div>
+        <div class="account-actions" style="margin-top:14px">
+          <button class="btn ghost" type="button" id="notify-toggle"></button>
+        </div>
+        <p class="hint" id="notify-hint"></p>
       </div>
       <p class="muted small" id="profile-explain"></p>
       <footer class="sheet-foot">

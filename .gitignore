@@ -2,3 +2,5 @@
 node_modules/
 *.log
 *-debug.log
+functions/.env.local
+functions/.env.*.local
